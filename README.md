@@ -1,5 +1,7 @@
 # FrameFix
 
+<img src="src/framefix/assets/framefix-logo.png" alt="Official FrameFix logo" width="128">
+
 An offline desktop editor for straighter, cleaner images. Open an image, review
 alignment, adjust geometry and cleanup, compare with the source and export a new file.
 

@@ -26,3 +26,15 @@ Plan: `docs/superpowers/plans/2026-11-16-framefix.md`.
 
 - Task 6: complete for the scoped local development candidate. Final build script exited 0; rebuilt FrameFix.exe loading smoke exited 0. Ruff, formatting, mypy (22 modules) and all 75 tests pass. pip check reports no broken requirements.
 - Final scope: working source and local onedir Windows candidate, kept on feat/framefix-desktop. No remote exists, so no integration/push/publication action is applicable. Release gates and review limitations remain recorded in docs/code-review.md and docs/developer-setup.md.
+
+## Official branding update
+
+- Added the owner's official logo unchanged, with a derived seven-size Windows ICO.
+- Integrated toolbar, welcome screen, application/window/taskbar icon, executable
+  resources and README. Assets are included in both the wheel and frozen package.
+- Verification: original PNG byte identity; wheel/bundle asset identity; all seven
+  ICO image payloads matched the executable's native icon resources. Full suite
+  75/75, Ruff, formatting and mypy (23 modules) pass. Branded build and packaged
+  welcome-screen smoke both exited 0; screenshots visually inspected.
+- Built alongside the existing app to protect its open image. After the old
+  window closed, copied the verified build into the standard dist/FrameFix folder.

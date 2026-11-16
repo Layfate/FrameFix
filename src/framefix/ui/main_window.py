@@ -7,8 +7,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QStandardPaths, QTimer
-from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
+from PySide6.QtCore import QStandardPaths, Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from framefix.branding import application_icon, logo_path
 from framefix.domain import (
     CancellationToken,
     EditRecipe,
@@ -53,6 +54,7 @@ from framefix.ui.export_dialog import ExportDialog
 class MainWindow(QMainWindow):
     def __init__(self, *, model_directory: Path | None = None) -> None:
         super().__init__()
+        self.setWindowIcon(application_icon())
         self.setWindowTitle("FrameFix · A better angle")
         self.resize(1280, 850)
         self.setMinimumSize(900, 640)
@@ -78,8 +80,24 @@ class MainWindow(QMainWindow):
         self.toolbar = QToolBar("Image actions", self)
         self.toolbar.setMovable(False)
         self.addToolBar(self.toolbar)
-        brand = QLabel("framefix")
-        brand.setObjectName("brand")
+        brand = QWidget()
+        brand_layout = QHBoxLayout(brand)
+        brand_layout.setContentsMargins(0, 0, 0, 0)
+        brand_layout.setSpacing(4)
+        logo = QLabel()
+        logo.setAccessibleName("FrameFix official logo")
+        logo.setPixmap(
+            QPixmap(str(logo_path())).scaled(
+                40,
+                40,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        brand_layout.addWidget(logo)
+        wordmark = QLabel("framefix")
+        wordmark.setObjectName("brand")
+        brand_layout.addWidget(wordmark)
         self.toolbar.addWidget(brand)
         self.open_button = self._tool("Open image", self.open_dialog, "Ctrl+O")
         self.auto_button = self._tool("Apply auto-fix", self.apply_auto, "Ctrl+L")

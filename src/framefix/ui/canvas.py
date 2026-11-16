@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QGraphicsView,
 )
 
+from framefix.branding import logo_path
 from framefix.domain import Crop, Pixels, Quad
 
 DEFAULT_CORNERS: Quad = ((0.03, 0.03), (0.97, 0.03), (0.97, 0.97), (0.03, 0.97))
@@ -106,6 +107,9 @@ class ImageCanvas(QGraphicsView):
         self.setAccessibleName("Image preview. Wheel to zoom; drag to pan.")
         self._original = QPixmap()
         self._result = QPixmap()
+        self._logo = QPixmap(str(logo_path())).scaled(
+            112, 112, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+        )
         self.showing_original = False
         self.mode = "view"
         self.handles: list[_Handle] = []
@@ -316,6 +320,11 @@ class ImageCanvas(QGraphicsView):
             painter.save()
             painter.resetTransform()
             area = self.viewport().rect()
+            painter.drawPixmap(
+                round(area.center().x() - self._logo.width() / 2),
+                round(area.center().y() - 204),
+                self._logo,
+            )
             painter.setPen(QColor("#dce7f7"))
             font = painter.font()
             font.setPointSize(24)

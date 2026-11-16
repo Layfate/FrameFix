@@ -11,6 +11,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from framefix import __version__
+from framefix.branding import application_icon, set_process_identity
 from framefix.ui.main_window import MainWindow
 from framefix.ui.theme import STYLE
 
@@ -24,10 +25,12 @@ def main() -> int:
     )
     parser.add_argument("--screenshot", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    set_process_identity()
     app = QApplication(sys.argv[:1])
     app.setOrganizationName("FrameFix")
     app.setApplicationName("FrameFix")
     app.setApplicationVersion(__version__)
+    app.setWindowIcon(application_icon())
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE)
     window = MainWindow()
