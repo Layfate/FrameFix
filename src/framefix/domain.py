@@ -1,0 +1,182 @@
+"""Validated values shared by the UI and the Qt-independent image engine."""
+
+from __future__ import annotations
+
+import math
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+import numpy as np
+from numpy.typing import NDArray
+
+Pixels = NDArray[np.uint8]
+Point = tuple[float, float]
+Quad = tuple[Point, Point, Point, Point]
+Crop = tuple[float, float, float, float]
+
+
+class FrameFixError(Exception):
+    """An actionable failure safe to display to the user."""
+
+
+class ValidationError(FrameFixError, ValueError):
+    pass
+
+
+class ImageError(FrameFixError):
+    pass
+
+
+class Cancelled(FrameFixError):
+    pass
+
+
+class CancellationToken:
+    def __init__(self) -> None:
+        self._event = threading.Event()
+
+    def cancel(self) -> None:
+        self._event.set()
+
+    @property
+    def cancelled(self) -> bool:
+        return self._event.is_set()
+
+    def check(self) -> None:
+        if self.cancelled:
+            raise Cancelled("Operation cancelled.")
+
+
+@dataclass(frozen=True)
+class Limits:
+    max_source_pixels: int = 40_000_000
+    max_file_bytes: int = 256 * 1024 * 1024
+    max_render_bytes: int = 768 * 1024 * 1024
+    max_dimension: int = 20_000
+
+    def check_output(self, width: int, height: int, source_pixels: int = 0) -> None:
+        if width < 1 or height < 1 or max(width, height) > self.max_dimension:
+            raise ImageError("Output dimensions exceed the supported limit (20000 pixels per side).")
+        if width * height * 32 + source_pixels * 4 > self.max_render_bytes:
+            raise ImageError("This edit exceeds the 768 MiB render budget. Crop or use a smaller image.")
+
+
+def validate_quad(corners: Quad) -> None:
+    if len(corners) != 4 or any(len(p) != 2 for p in corners):
+        raise ValidationError("Select exactly four corners in clockwise order.")
+    if any(not math.isfinite(v) or not 0 <= v <= 1 for p in corners for v in p):
+        raise ValidationError("Perspective corners must be inside the source image.")
+    crosses = []
+    for i in range(4):
+        a, b, c = corners[i], corners[(i + 1) % 4], corners[(i + 2) % 4]
+        crosses.append((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]))
+    if min(crosses) <= 0.0001:
+        raise ValidationError("Corners must form a convex TL, TR, BR, BL quadrilateral.")
+
+
+@dataclass(frozen=True)
+class EditRecipe:
+    rotation_degrees: float = 0.0
+    corners: Quad | None = None
+    crop: Crop | None = None
+    denoise_strength: float = 0.0
+    sharpen_strength: float = 0.0
+    pixel_art: bool = False
+    upscale: bool = False
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.rotation_degrees) or abs(self.rotation_degrees) > 180:
+            raise ValidationError("Rotation must be between -180 and 180 degrees.")
+        for value in (self.denoise_strength, self.sharpen_strength):
+            if not math.isfinite(value) or not 0 <= value <= 1:
+                raise ValidationError("Cleanup strengths must be between 0 and 1.")
+        if self.corners is not None:
+            validate_quad(self.corners)
+        if self.crop is not None:
+            if len(self.crop) != 4 or any(not math.isfinite(v) for v in self.crop):
+                raise ValidationError("Crop must contain four finite values.")
+            x, y, w, h = self.crop
+            if min(x, y) < 0 or min(w, h) <= 0 or x + w > 1.0000001 or y + h > 1.0000001:
+                raise ValidationError("Crop must be a nonempty rectangle inside the transformed image.")
+        if self.pixel_art and (self.denoise_strength or self.sharpen_strength or self.upscale):
+            raise ValidationError("Pixel-art mode requires cleanup and AI upscaling to be off.")
+
+
+@dataclass(frozen=True)
+class ImageDocument:
+    path: Path
+    rgba: Pixels = field(repr=False, compare=False)
+    source_hash: str
+    icc_profile: bytes = field(default=b"", repr=False)
+    warnings: tuple[str, ...] = ()
+    source_format: str = ""
+
+    @property
+    def width(self) -> int:
+        return int(self.rgba.shape[1])
+
+    @property
+    def height(self) -> int:
+        return int(self.rgba.shape[0])
+
+
+@dataclass(frozen=True)
+class GeometrySuggestion:
+    angle_degrees: float = 0.0
+    rotation_confidence: float = 0.0
+    corners: Quad | None = None
+    perspective_confidence: float = 0.0
+    diagnostics: str = "No reliable geometry found. Adjust manually."
+
+    def apply(self, recipe: EditRecipe, threshold: float = 0.8) -> EditRecipe:
+        from dataclasses import replace
+
+        # Perspective already straightens page edges; rotating it again would double-correct.
+        if self.corners is not None and self.perspective_confidence >= threshold:
+            return replace(recipe, corners=self.corners, rotation_degrees=0, crop=None)
+        if self.rotation_confidence >= threshold:
+            return replace(recipe, rotation_degrees=self.angle_degrees, crop=None)
+        return recipe
+
+
+class Upscaler(Protocol):
+    def upscale(self, image: Pixels, token: CancellationToken) -> Pixels: ...
+
+
+class History:
+    def __init__(self, limit: int = 100) -> None:
+        self._limit = max(2, limit)
+        self._items = [EditRecipe()]
+        self._index = 0
+
+    @property
+    def current(self) -> EditRecipe:
+        return self._items[self._index]
+
+    @property
+    def can_undo(self) -> bool:
+        return self._index > 0
+
+    @property
+    def can_redo(self) -> bool:
+        return self._index + 1 < len(self._items)
+
+    def commit(self, recipe: EditRecipe) -> EditRecipe:
+        if recipe != self.current:
+            self._items = self._items[:self._index + 1] + [recipe]
+            self._items = self._items[-self._limit:]
+            self._index = len(self._items) - 1
+        return self.current
+
+    def undo(self) -> EditRecipe:
+        self._index = max(0, self._index - 1)
+        return self.current
+
+    def redo(self) -> EditRecipe:
+        self._index = min(len(self._items) - 1, self._index + 1)
+        return self.current
+
+    def reset(self) -> EditRecipe:
+        return self.commit(EditRecipe())
