@@ -46,6 +46,9 @@ def collect(destination: Path) -> None:
     (destination / "environment-inventory.json").write_text(
         json.dumps(inventory, indent=2), encoding="utf-8"
     )
+    python_license = Path(sys.base_prefix) / "LICENSE.txt"
+    if python_license.is_file():
+        shutil.copy2(python_license, destination / "Python-LICENSE.txt")
 
 
 if __name__ == "__main__":

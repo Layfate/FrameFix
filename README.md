@@ -7,6 +7,16 @@ alignment, adjust geometry and cleanup, compare with the source and export a new
 
 ![FrameFix desktop](docs/screenshots/framefix.png)
 
+## Download
+
+[Download the Windows x64 portable ZIP](https://github.com/Layfate/FrameFix/releases/download/v0.1.0-alpha.1/FrameFix-v0.1.0-alpha.1-Windows-x64.zip)
+from the [v0.1.0-alpha.1 prerelease](https://github.com/Layfate/FrameFix/releases/tag/v0.1.0-alpha.1).
+Extract the whole ZIP, then run `FrameFix/FrameFix.exe`. Keep its files together.
+This initial build is unsigned and tested locally on Windows 11; Windows 10,
+Linux and macOS have not been validated. See the release notes before use.
+
+## Features
+
 - PNG, JPEG, WebP, BMP and TIFF, EXIF orientation and sRGB color conversion.
 - Zoom/pan, conservative alignment suggestions, manual rotation and four corners.
 - Crop drawing and a visible, optional border-crop proposal.
@@ -49,7 +59,7 @@ links, normally NTFS. Native operations finish their current stage before cancel
 
 Build: `./scripts/build_windows.ps1`. Run `dist/FrameFix/FrameFix.exe` with its
 whole directory present. This is a local development candidate; clean-VM testing,
-license/dependency review, signing and public distribution remain release gates.
+broader license/dependency review and signing remain stable-release gates.
 
 [Improved plan](docs/superpowers/plans/2026-11-16-framefix.md) ·
 [Architecture](docs/architecture.md) · [Image contracts](docs/image-pipeline.md) ·

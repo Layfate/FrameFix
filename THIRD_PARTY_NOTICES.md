@@ -17,6 +17,10 @@ under `third_party/` beside the executable. ONNX model weights are not bundled.
 The onedir build keeps Qt DLLs as separate replaceable files. Rebuild FrameFix
 from this repository and the pinned requirements; no proprietary relinking step
 is required. Users may modify/replace the LGPL libraries and debug those changes.
+The v0.1.0-alpha.1 release provides matching Qt Base, Qt SVG and PySide/Shiboken
+source archives alongside the portable application. See `THIRD_PARTY_SOURCES.json`
+inside the release ZIP for origins and checksums. Python and OpenSSL license texts
+are also included in `docs/licenses/`.
 Corresponding upstream sources: [Qt 6.12.0](https://code.qt.io/cgit/qt/qtbase.git/?h=v6.12.0),
 [PySide/Shiboken 6.12.0](https://code.qt.io/cgit/pyside/pyside-setup.git/?h=v6.12.0).
 Distributors must provide the matching library source and all applicable license
