@@ -1,0 +1,6 @@
+# Tested Windows / CPython 3.12 environment. Install before: pip install -e . --no-deps
+numpy==2.5.5
+pillow==12.3.0
+opencv-python-headless==4.14.0.94
+PySide6_Essentials==6.12.0
+shiboken6==6.12.0

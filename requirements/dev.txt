@@ -1,0 +1,22 @@
+-r ai.txt
+altgraph==0.17.5
+ast_serialize==0.13.1
+colorama==0.4.6
+iniconfig==2.3.1
+librt==0.16.0
+ml_dtypes==0.6.0
+mypy==2.4.1
+mypy_extensions==1.2.0
+onnx==1.23.2
+pathspec==1.1.1
+pefile==2024.8.26
+pluggy==1.7.0
+Pygments==2.21.0
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+pytest==9.2.0
+pytest-qt==4.5.0
+pywin32-ctypes==0.2.3
+ruff==0.17.5
+setuptools==84.2.1
+typing_extensions==4.16.0
