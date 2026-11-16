@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
 
-from framefix.domain import CancellationToken, ImageDocument, ImageError, Limits
+from framefix.domain import DEFAULT_LIMITS, CancellationToken, ImageDocument, ImageError, Limits
 
 SUPPORTED = {"PNG", "JPEG", "WEBP", "BMP", "TIFF"}
 
@@ -20,7 +20,7 @@ def srgb_profile() -> bytes:
 
 
 def load_image(
-    path: Path, *, limits: Limits = Limits(), token: CancellationToken | None = None
+    path: Path, *, limits: Limits = DEFAULT_LIMITS, token: CancellationToken | None = None
 ) -> ImageDocument:
     token = token or CancellationToken()
     token.check()
@@ -63,12 +63,21 @@ def load_image(
                 if profile:
                     try:
                         source = ImageCms.ImageCmsProfile(io.BytesIO(profile))
-                        base = image if image.mode in {"RGB", "CMYK", "LAB", "L"} else image.convert("RGB")
-                        image = ImageCms.profileToProfile(
+                        base = (
+                            image
+                            if image.mode in {"RGB", "CMYK", "LAB", "L"}
+                            else image.convert("RGB")
+                        )
+                        converted = ImageCms.profileToProfile(
                             base, source, ImageCms.createProfile("sRGB"), outputMode="RGB"
                         )
+                        if converted is None:
+                            raise ImageError("Color profile conversion produced no image.")
+                        image = converted
                     except (ImageCms.PyCMSError, OSError, ValueError) as error:
-                        raise ImageError("Cannot read or convert this image's color profile.") from error
+                        raise ImageError(
+                            "Cannot read or convert this image's color profile."
+                        ) from error
                 elif image.mode == "CMYK":
                     notes.append("CMYK image has no profile; converted using Pillow's default.")
                 image = image.convert("RGBA")
@@ -77,10 +86,22 @@ def load_image(
                 rgba.setflags(write=False)
         token.check()
         return ImageDocument(
-            path, rgba, hashlib.sha256(data).hexdigest(), srgb_profile(), tuple(notes), source_format
+            path,
+            rgba,
+            hashlib.sha256(data).hexdigest(),
+            srgb_profile(),
+            tuple(notes),
+            source_format,
         )
-    except (ImageError,):
+    except ImageError:
         raise
-    except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError,
-            Image.DecompressionBombWarning) as error:
-        raise ImageError("Could not decode this image. Check the file and supported format.") from error
+    except (
+        OSError,
+        ValueError,
+        UnidentifiedImageError,
+        Image.DecompressionBombError,
+        Image.DecompressionBombWarning,
+    ) as error:
+        raise ImageError(
+            "Could not decode this image. Check the file and supported format."
+        ) from error

@@ -12,4 +12,5 @@ def make_document():
         rgba = np.array(pixels, dtype=np.uint8)
         rgba.setflags(write=False)
         return ImageDocument(Path("synthetic.png"), rgba, "synthetic")
+
     return create

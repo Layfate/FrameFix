@@ -58,9 +58,16 @@ class Limits:
 
     def check_output(self, width: int, height: int, source_pixels: int = 0) -> None:
         if width < 1 or height < 1 or max(width, height) > self.max_dimension:
-            raise ImageError("Output dimensions exceed the supported limit (20000 pixels per side).")
+            raise ImageError(
+                "Output dimensions exceed the supported limit (20000 pixels per side)."
+            )
         if width * height * 32 + source_pixels * 4 > self.max_render_bytes:
-            raise ImageError("This edit exceeds the 768 MiB render budget. Crop or use a smaller image.")
+            raise ImageError(
+                "This edit exceeds the 768 MiB render budget. Crop or use a smaller image."
+            )
+
+
+DEFAULT_LIMITS = Limits()
 
 
 def validate_quad(corners: Quad) -> None:
@@ -99,7 +106,9 @@ class EditRecipe:
                 raise ValidationError("Crop must contain four finite values.")
             x, y, w, h = self.crop
             if min(x, y) < 0 or min(w, h) <= 0 or x + w > 1.0000001 or y + h > 1.0000001:
-                raise ValidationError("Crop must be a nonempty rectangle inside the transformed image.")
+                raise ValidationError(
+                    "Crop must be a nonempty rectangle inside the transformed image."
+                )
         if self.pixel_art and (self.denoise_strength or self.sharpen_strength or self.upscale):
             raise ValidationError("Pixel-art mode requires cleanup and AI upscaling to be off.")
 
@@ -142,6 +151,8 @@ class GeometrySuggestion:
 
 
 class Upscaler(Protocol):
+    def validate_size(self, width: int, height: int) -> None: ...
+
     def upscale(self, image: Pixels, token: CancellationToken) -> Pixels: ...
 
 
@@ -165,8 +176,8 @@ class History:
 
     def commit(self, recipe: EditRecipe) -> EditRecipe:
         if recipe != self.current:
-            self._items = self._items[:self._index + 1] + [recipe]
-            self._items = self._items[-self._limit:]
+            self._items = self._items[: self._index + 1] + [recipe]
+            self._items = self._items[-self._limit :]
             self._index = len(self._items) - 1
         return self.current
 

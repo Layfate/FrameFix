@@ -17,7 +17,7 @@ def test_zero_strength_is_pixel_identical(make_document):
 def test_cleanup_changes_rgb_but_preserves_alpha(make_document):
     rng = np.random.default_rng(3)
     image = np.clip(100 + rng.normal(0, 12, (50, 60, 4)), 0, 255).astype(np.uint8)
-    result = render(make_document(image), EditRecipe(denoise_strength=.7))
+    result = render(make_document(image), EditRecipe(denoise_strength=0.7))
     assert result[:, :, :3].std() < image[:, :, :3].std()
     np.testing.assert_array_equal(result[:, :, 3], image[:, :, 3])
 
@@ -26,7 +26,7 @@ def test_sharpening_strength_changes_edge_without_overflow(make_document):
     image = np.full((20, 20, 4), 255, np.uint8)
     image[:, :10, :3] = 80
     image[:, 10:, :3] = 160
-    result = render(make_document(image), EditRecipe(sharpen_strength=.8))
+    result = render(make_document(image), EditRecipe(sharpen_strength=0.8))
     assert result[10, 9, 0] < 80
     assert result[10, 10, 0] > 160
 
@@ -41,7 +41,7 @@ def test_pixel_art_rotation_introduces_no_intermediate_colors(make_document):
 def test_preview_and_export_crop_select_same_region(make_document):
     image = np.full((200, 400, 4), 255, np.uint8)
     image[:, :200, :3] = [30, 80, 120]
-    recipe = EditRecipe(rotation_degrees=90, crop=(0, .5, 1, .5))
+    recipe = EditRecipe(rotation_degrees=90, crop=(0, 0.5, 1, 0.5))
     doc = make_document(image)
     preview = render(doc, recipe, max_edge=100)
     full = render(doc, recipe)

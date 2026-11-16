@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import math
+from typing import cast
 
 import cv2
 import numpy as np
 from PIL import Image
 
-from framefix.domain import Crop, EditRecipe, ImageError, Limits, Pixels
+from framefix.domain import DEFAULT_LIMITS, Crop, EditRecipe, ImageError, Limits, Pixels
 
 
 def resize(image: Pixels, width: int, height: int, *, nearest: bool = False) -> Pixels:
@@ -22,12 +22,12 @@ def fit_preview(image: Pixels, max_edge: int, *, nearest: bool = False) -> Pixel
     scale = min(1.0, max_edge / max(width, height))
     if scale == 1:
         return image
-    return resize(image, max(1, round(width * scale)), max(1, round(height * scale)), nearest=nearest)
+    return resize(
+        image, max(1, round(width * scale)), max(1, round(height * scale)), nearest=nearest
+    )
 
 
-def transform_matrix(
-    width: int, height: int, recipe: EditRecipe
-) -> tuple[np.ndarray, int, int]:
+def transform_matrix(width: int, height: int, recipe: EditRecipe) -> tuple[np.ndarray, int, int]:
     matrix = np.eye(3, dtype=np.float64)
     output_width, output_height = width, height
     if recipe.corners is not None:
@@ -37,11 +37,18 @@ def transform_matrix(
         tl, tr, br, bl = points
         output_width = max(2, round(max(np.linalg.norm(tr - tl), np.linalg.norm(br - bl))) + 1)
         output_height = max(2, round(max(np.linalg.norm(bl - tl), np.linalg.norm(br - tr))) + 1)
-        target = np.float32([
-            [0, 0], [output_width - 1, 0],
-            [output_width - 1, output_height - 1], [0, output_height - 1],
-        ])
-        matrix = cv2.getPerspectiveTransform(points.astype(np.float32), target)
+        target = np.array(
+            [
+                [0, 0],
+                [output_width - 1, 0],
+                [output_width - 1, output_height - 1],
+                [0, output_height - 1],
+            ],
+            dtype=np.float32,
+        )
+        matrix = np.asarray(
+            cv2.getPerspectiveTransform(points.astype(np.float32), target), dtype=np.float64
+        )
         if not np.isfinite(matrix).all() or abs(np.linalg.det(matrix)) < 1e-12:
             raise ImageError("Perspective corners produce an unstable transform.")
     if recipe.rotation_degrees:
@@ -49,10 +56,17 @@ def transform_matrix(
         rotation[:2] = cv2.getRotationMatrix2D(
             ((output_width - 1) / 2, (output_height - 1) / 2), recipe.rotation_degrees, 1
         )
-        bounds = np.array([
-            [0, 0, 1], [output_width - 1, 0, 1],
-            [output_width - 1, output_height - 1, 1], [0, output_height - 1, 1],
-        ]) @ rotation.T
+        bounds = (
+            np.array(
+                [
+                    [0, 0, 1],
+                    [output_width - 1, 0, 1],
+                    [output_width - 1, output_height - 1, 1],
+                    [0, output_height - 1, 1],
+                ]
+            )
+            @ rotation.T
+        )
         minimum = bounds[:, :2].min(axis=0)
         maximum = bounds[:, :2].max(axis=0)
         output_width, output_height = np.ceil(maximum - minimum + 1 - 1e-8).astype(int)
@@ -61,32 +75,54 @@ def transform_matrix(
     return matrix, int(output_width), int(output_height)
 
 
-def geometry(image: Pixels, recipe: EditRecipe, *, limits: Limits = Limits()) -> Pixels:
+def crop_bounds(width: int, height: int, crop: Crop) -> tuple[int, int, int, int]:
+    x, y, w, h = crop
+    left, top = min(round(x * width), width - 1), min(round(y * height), height - 1)
+    right, bottom = max(left + 1, round((x + w) * width)), max(top + 1, round((y + h) * height))
+    return left, top, right, bottom
+
+
+def output_dimensions(width: int, height: int, recipe: EditRecipe) -> tuple[int, int]:
+    _, width, height = transform_matrix(width, height, recipe)
+    if recipe.crop is not None:
+        left, top, right, bottom = crop_bounds(width, height, recipe.crop)
+        width, height = right - left, bottom - top
+    return width, height
+
+
+def geometry(image: Pixels, recipe: EditRecipe, *, limits: Limits = DEFAULT_LIMITS) -> Pixels:
     height, width = image.shape[:2]
     matrix, output_width, output_height = transform_matrix(width, height, recipe)
     limits.check_output(output_width, output_height, width * height)
     if not np.allclose(matrix, np.eye(3), atol=1e-9):
         if recipe.pixel_art:
-            image = cv2.warpPerspective(image, matrix, (output_width, output_height), flags=cv2.INTER_NEAREST)
+            image = cast(
+                Pixels,
+                cv2.warpPerspective(
+                    image, matrix, (output_width, output_height), flags=cv2.INTER_NEAREST
+                ),
+            )
         else:
             premult = image.astype(np.float32)
             premult[:, :, :3] *= premult[:, :, 3:4] / 255.0
             warped = cv2.warpPerspective(
-                premult, matrix, (output_width, output_height), flags=cv2.INTER_CUBIC,
-                borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0),
+                premult,
+                matrix,
+                (output_width, output_height),
+                flags=cv2.INTER_CUBIC,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=(0, 0, 0, 0),
             )
             alpha = np.clip(warped[:, :, 3:4], 0, 255)
             rgb = np.divide(
-                warped[:, :, :3] * 255, alpha,
-                out=np.zeros_like(warped[:, :, :3]), where=alpha > 1e-5,
+                warped[:, :, :3] * 255,
+                alpha,
+                out=np.zeros_like(warped[:, :, :3]),
+                where=alpha > 1e-5,
             )
             image = np.concatenate((np.clip(rgb, 0, 255), alpha), axis=2).round().astype(np.uint8)
     if recipe.crop is not None:
-        x, y, w, h = recipe.crop
-        left, top = round(x * output_width), round(y * output_height)
-        right, bottom = round((x + w) * output_width), round((y + h) * output_height)
-        left, top = min(left, output_width - 1), min(top, output_height - 1)
-        right, bottom = max(left + 1, right), max(top + 1, bottom)
+        left, top, right, bottom = crop_bounds(output_width, output_height, recipe.crop)
         image = image[top:bottom, left:right]
     return np.ascontiguousarray(image)
 
@@ -113,7 +149,7 @@ def suggest_crop(image: Pixels) -> Crop | None:
                     best_area = area
                     best = (left, y - h + 1, x - left, h)
             stack.append(x)
-    if best is None or best_area < width * height * .05:
+    if best is None or best_area < width * height * 0.05:
         return None
     x, y, w, h = best
     return x / width, y / height, w / width, h / height

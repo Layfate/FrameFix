@@ -1,0 +1,166 @@
+from dataclasses import replace
+
+import pytest
+from PIL import Image
+from PySide6.QtCore import Qt
+
+from framefix.domain import EditRecipe
+from framefix.imaging.exporter import ExportOptions
+from framefix.ui.main_window import MainWindow
+
+
+@pytest.fixture
+def window(qtbot, tmp_path):
+    widget = MainWindow(model_directory=tmp_path / "models")
+    widget.show()
+    yield widget
+    widget.close()
+    qtbot.waitUntil(lambda: not widget.jobs.busy, timeout=10000)
+    widget.deleteLater()
+
+
+def open_sample(window, qtbot, tmp_path, name="source.png", color=(80, 120, 160, 255)):
+    path = tmp_path / name
+    Image.new("RGBA", (80, 60), color).save(path)
+    window.open_path(path)
+    qtbot.waitUntil(lambda: window.document is not None and not window.jobs.busy, timeout=10000)
+    return path
+
+
+def test_open_edit_undo_reset_and_compare(window, qtbot, tmp_path):
+    open_sample(window, qtbot, tmp_path)
+    assert window.document.width == 80
+    window.controls.angle.setValue(12)
+    qtbot.waitUntil(lambda: window.history.can_undo and not window.jobs.busy, timeout=5000)
+    assert window.history.can_undo
+    window.undo()
+    assert window.recipe.rotation_degrees == 0
+    window.redo()
+    assert window.recipe.rotation_degrees == 12
+    window.reset()
+    assert window.recipe == EditRecipe()
+    window.compare_button.setChecked(True)
+    assert window.canvas.showing_original
+
+
+def test_new_image_invalidates_previous_load_and_history(window, qtbot, tmp_path):
+    first = tmp_path / "first.png"
+    second = tmp_path / "second.png"
+    Image.new("RGB", (100, 80), "red").save(first)
+    Image.new("RGB", (40, 30), "blue").save(second)
+    window.open_path(first)
+    window.open_path(second)
+    qtbot.waitUntil(
+        lambda: (
+            window.document is not None and window.document.path == second and not window.jobs.busy
+        ),
+        timeout=10000,
+    )
+    assert window.document.width == 40
+    assert not window.history.can_undo
+    assert window.document.rgba[0, 0].tolist() == [0, 0, 255, 255]
+
+
+def test_corner_and_crop_signals_commit_normalized_recipe(window, qtbot, tmp_path):
+    open_sample(window, qtbot, tmp_path)
+    window.begin_perspective()
+    assert window.canvas.mode == "perspective"
+    corners = ((0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9))
+    window.canvas.corners_committed.emit(corners)
+    assert window.recipe.corners == corners
+    window.begin_crop()
+    qtbot.waitUntil(lambda: not window.jobs.busy, timeout=5000)
+    assert window.canvas.mode == "crop"
+    window.canvas.crop_committed.emit((0.1, 0.2, 0.5, 0.5))
+    assert window.recipe.crop == (0.1, 0.2, 0.5, 0.5)
+    qtbot.waitUntil(lambda: not window.jobs.busy, timeout=5000)
+
+
+def test_keyboard_corner_nudge_changes_geometry(window, qtbot, tmp_path):
+    open_sample(window, qtbot, tmp_path)
+    window.begin_perspective()
+    handle = window.canvas.handles[0]
+    handle.setFocus()
+    before = handle.pos()
+    qtbot.keyClick(window.canvas.viewport(), Qt.Key.Key_Right)
+    assert handle.pos().x() > before.x()
+
+
+def test_async_export_writes_snapshot_and_unlocks_controls(window, qtbot, tmp_path):
+    source = open_sample(window, qtbot, tmp_path)
+    before = source.read_bytes()
+    output = tmp_path / "result.png"
+    window.start_export(ExportOptions(output))
+    assert not window.controls.isEnabled()
+    qtbot.waitUntil(lambda: not window.jobs.busy, timeout=10000)
+    assert output.exists()
+    assert window.controls.isEnabled()
+    assert source.read_bytes() == before
+
+
+def test_cancel_keeps_source_and_edits(window, qtbot, tmp_path):
+    open_sample(window, qtbot, tmp_path)
+    recipe = replace(window.recipe, rotation_degrees=15)
+    window.set_recipe(recipe)
+    window.cancel_job()
+    qtbot.waitUntil(lambda: not window.jobs.busy, timeout=5000)
+    assert window.recipe == recipe
+    assert window.document is not None
+
+
+def test_pixel_art_preset_disables_smoothing(window, qtbot, tmp_path):
+    open_sample(window, qtbot, tmp_path)
+    window.controls.preset.setCurrentText("Pixel art")
+    qtbot.waitUntil(lambda: window.recipe.pixel_art, timeout=5000)
+    assert window.recipe.denoise_strength == 0
+    assert not window.controls.denoise.isEnabled()
+
+
+def test_changing_intent_invalidates_previous_document_suggestion(window, qtbot, tmp_path):
+    from framefix.domain import GeometrySuggestion
+
+    open_sample(window, qtbot, tmp_path)
+    window.suggestion = GeometrySuggestion(
+        corners=((0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9)), perspective_confidence=0.95
+    )
+    window.controls.intent.setCurrentIndex(2)
+    window.apply_auto()
+    assert window.recipe.corners is None
+    assert window.suggestion.perspective_confidence == 0
+
+
+def test_undo_exits_perspective_with_previous_geometry(window, qtbot, tmp_path):
+    open_sample(window, qtbot, tmp_path)
+    window.begin_perspective()
+    window.canvas.corners_committed.emit(((0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9)))
+    window.undo()
+    assert window.recipe.corners is None
+    assert window.canvas.mode == "view"
+
+
+def test_export_is_disabled_while_source_corners_are_displayed(window, qtbot, tmp_path):
+    open_sample(window, qtbot, tmp_path)
+    window.begin_perspective()
+    qtbot.wait(30)
+    assert not window.export_button.isEnabled()
+
+
+def test_close_during_native_work_returns_and_eventually_finishes(window, qtbot):
+    import threading
+    import time
+
+    started, release = threading.Event(), threading.Event()
+
+    def native_call(token, progress):
+        started.set()
+        release.wait(2)
+
+    window.jobs.submit("preview", native_call)
+    assert started.wait(1)
+    before = time.monotonic()
+    window.close()
+    assert time.monotonic() - before < 0.1
+    assert window.isVisible()
+    release.set()
+    qtbot.waitUntil(lambda: not window.jobs.busy, timeout=3000)
+    assert not window.isVisible()

@@ -52,9 +52,11 @@ def test_existing_file_and_source_are_never_overwritten(tmp_path):
 def test_collision_appearing_during_encode_does_not_overwrite(tmp_path, make_document):
     output = tmp_path / "race.png"
     doc = make_document(np.full((10, 10, 4), 255, np.uint8))
+
     def progress(percent, label):
         if label == "Publishing export":
             output.write_bytes(b"other process")
+
     with pytest.raises(ImageError):
         export_image(doc, EditRecipe(), ExportOptions(output), progress=progress)
     assert output.read_bytes() == b"other process"
@@ -65,9 +67,11 @@ def test_cancel_after_encode_removes_temporary_and_final(tmp_path, make_document
     token = CancellationToken()
     output = tmp_path / "cancel.png"
     doc = make_document(np.full((10, 10, 4), 255, np.uint8))
+
     def progress(percent, label):
         if label == "Validating export":
             token.cancel()
+
     with pytest.raises(Cancelled):
         export_image(doc, EditRecipe(), ExportOptions(output), token=token, progress=progress)
     assert list(tmp_path.iterdir()) == []

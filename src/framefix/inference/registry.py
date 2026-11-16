@@ -36,8 +36,10 @@ MODEL = ModelSpec(
     filename="swin2sr-classical-x2.onnx",
     sha256="6dde3fe2440543ccae7c40d175609f83c18aeaa3d8456745c4329ef97ae744bd",
     size_bytes=54_428_699,
-    url=("https://huggingface.co/Xenova/swin2SR-classical-sr-x2-64/resolve/"
-         "71e28a83cfb61f5dc95bafdeebf2815167914f2b/onnx/model.onnx"),
+    url=(
+        "https://huggingface.co/Xenova/swin2SR-classical-sr-x2-64/resolve/"
+        "71e28a83cfb61f5dc95bafdeebf2815167914f2b/onnx/model.onnx"
+    ),
     license="Apache-2.0",
 )
 
@@ -93,7 +95,9 @@ def install_model(
         os.replace(temporary, destination)
         return destination
     except OSError as error:
-        raise ImageError("Model installation failed. Check the file, network or model folder access.") from error
+        raise ImageError(
+            "Model installation failed. Check the file, network or model folder access."
+        ) from error
     finally:
         if temporary:
             temporary.unlink(missing_ok=True)

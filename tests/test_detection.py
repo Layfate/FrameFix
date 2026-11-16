@@ -8,7 +8,7 @@ from framefix.imaging.detection import analyze
 
 def test_blank_input_abstains(make_document):
     result = analyze(make_document(np.full((300, 400, 4), 255, np.uint8)), "photo")
-    assert result.rotation_confidence < .8
+    assert result.rotation_confidence < 0.8
     assert result.corners is None
     assert result.apply(EditRecipe()) == EditRecipe()
 
@@ -21,8 +21,8 @@ def test_known_document_skew_is_recovered(make_document, angle):
     matrix = cv2.getRotationMatrix2D((400, 300), angle, 1)
     tilted = cv2.warpAffine(image, matrix, (800, 600), borderValue=(255, 255, 255, 255))
     result = analyze(make_document(tilted), "document")
-    assert result.angle_degrees == pytest.approx(-angle, abs=.5)
-    assert result.rotation_confidence >= .8
+    assert result.angle_degrees == pytest.approx(-angle, abs=0.5)
+    assert result.rotation_confidence >= 0.8
 
 
 def test_document_quad_only_in_document_mode(make_document):
@@ -31,7 +31,7 @@ def test_document_quad_only_in_document_mode(make_document):
     cv2.fillConvexPoly(image, points, (240, 240, 240, 255))
     doc = make_document(image)
     result = analyze(doc, "document")
-    assert result.perspective_confidence >= .8
+    assert result.perspective_confidence >= 0.8
     detected = np.array(result.corners) * [599, 499]
     assert np.linalg.norm(detected - points, axis=1).mean() <= 3
     assert analyze(doc, "photo").corners is None
@@ -39,7 +39,8 @@ def test_document_quad_only_in_document_mode(make_document):
 
 def test_perspective_suggestion_does_not_double_rotate():
     from framefix.domain import GeometrySuggestion
-    corners = ((.1, .1), (.9, .1), (.9, .9), (.1, .9))
-    result = GeometrySuggestion(8, .9, corners, .95).apply(EditRecipe())
+
+    corners = ((0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9))
+    result = GeometrySuggestion(8, 0.9, corners, 0.95).apply(EditRecipe())
     assert result.corners == corners
     assert result.rotation_degrees == 0

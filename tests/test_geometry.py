@@ -22,7 +22,7 @@ def test_full_frame_perspective_preserves_dimensions():
 def test_known_rectangle_perspective_and_crop():
     image = np.zeros((11, 21, 4), np.uint8)
     image[2:9, 4:17] = [200, 80, 40, 255]
-    result = geometry(image, EditRecipe(corners=((.2, .2), (.8, .2), (.8, .8), (.2, .8))))
+    result = geometry(image, EditRecipe(corners=((0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8))))
     assert result.shape == (7, 13, 4)
     np.testing.assert_array_equal(result[3, 6], [200, 80, 40, 255])
 
@@ -30,7 +30,7 @@ def test_known_rectangle_perspective_and_crop():
 def test_crop_coordinates_are_after_rotation():
     image = np.full((4, 6, 4), 255, np.uint8)
     image[:2, :3, 0] = 0
-    result = geometry(image, EditRecipe(rotation_degrees=90, crop=(0, .5, .5, .5)))
+    result = geometry(image, EditRecipe(rotation_degrees=90, crop=(0, 0.5, 0.5, 0.5)))
     assert result.shape == (3, 2, 4)
     assert np.all(result[:, :, 0] == 0)
 

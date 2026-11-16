@@ -17,8 +17,15 @@ def tiny_model(tmp_path):
     scales = helper.make_tensor("scales", TensorProto.FLOAT, [4], [1, 1, 2, 2])
     roi = helper.make_tensor("roi", TensorProto.FLOAT, [0], [])
     graph = helper.make_graph(
-        [helper.make_node("Resize", ["pixel_values", "roi", "scales"], ["reconstruction"],
-                          mode="nearest", coordinate_transformation_mode="asymmetric")],
+        [
+            helper.make_node(
+                "Resize",
+                ["pixel_values", "roi", "scales"],
+                ["reconstruction"],
+                mode="nearest",
+                coordinate_transformation_mode="asymmetric",
+            )
+        ],
         "test-2x-contract",
         [helper.make_tensor_value_info("pixel_values", TensorProto.FLOAT, [1, 3, "h", "w"])],
         [helper.make_tensor_value_info("reconstruction", TensorProto.FLOAT, [1, 3, "oh", "ow"])],
@@ -27,9 +34,13 @@ def tiny_model(tmp_path):
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)], ir_version=8)
     onnx.save(model, path)
     spec = ModelSpec(
-        id="test-fixture", name="Synthetic nearest test graph (not an enhancement model)",
-        filename="fixture.onnx", sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
-        size_bytes=path.stat().st_size, url="https://invalid.example/fixture", license="CC0",
+        id="test-fixture",
+        name="Synthetic nearest test graph (not an enhancement model)",
+        filename="fixture.onnx",
+        sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+        size_bytes=path.stat().st_size,
+        url="https://invalid.example/fixture",
+        license="CC0",
         max_input_pixels=4096,
     )
     return path, spec
@@ -82,3 +93,14 @@ def test_registry_pins_a_revision_not_a_moving_branch():
     assert "/resolve/main/" not in MODEL.url
     assert MODEL.size_bytes == 54_428_699
     assert len(MODEL.sha256) == 64
+
+
+def test_downscaled_preview_cannot_bypass_full_resolution_ai_ceiling(tiny_model, make_document):
+    from framefix.domain import EditRecipe
+    from framefix.imaging.pipeline import render
+
+    path, spec = tiny_model
+    model = OnnxUpscaler(path, spec=replace(spec, max_input_pixels=64))
+    doc = make_document(np.full((20, 20, 4), 255, np.uint8))
+    with pytest.raises(ImageError, match="limit"):
+        render(doc, EditRecipe(upscale=True), max_edge=8, upscaler=model)

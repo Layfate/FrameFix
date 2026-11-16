@@ -67,6 +67,7 @@ class JobManager:
         def progress(percent: int, label: str) -> None:
             with self._lock:
                 self._progress = JobEvent("progress", job.name, job.generation, (percent, label))
+
         self._active = (job, self._executor.submit(job.work, job.token, progress))
 
     def cancel(self, *, invalidate: bool = True) -> None:

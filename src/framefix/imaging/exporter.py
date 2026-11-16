@@ -67,8 +67,10 @@ def export_image(
         if not output.parent.is_dir():
             raise ImageError("The output directory does not exist.")
         image = render(
-            document, recipe, token=token,
-            progress=(lambda p, label: progress(round(p * .7), label)) if progress else None,
+            document,
+            recipe,
+            token=token,
+            progress=(lambda p, label: progress(round(p * 0.7), label)) if progress else None,
             upscaler=upscaler,
         )
         stage(72, "Encoding export")

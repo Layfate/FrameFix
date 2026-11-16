@@ -5,13 +5,19 @@ import pytest
 from framefix.domain import EditRecipe, History, ValidationError
 
 
-@pytest.mark.parametrize("kwargs", [
-    {"rotation_degrees": math.nan}, {"rotation_degrees": 181},
-    {"denoise_strength": -1}, {"sharpen_strength": 1.1},
-    {"crop": (0.9, 0, 0.2, 1)}, {"crop": (0, 0, 0, 1)},
-    {"corners": ((0, 0), (1, 1), (1, 0), (0, 1))},
-    {"corners": ((0, 0), (1, 0), (1, 0), (0, 1))},
-])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"rotation_degrees": math.nan},
+        {"rotation_degrees": 181},
+        {"denoise_strength": -1},
+        {"sharpen_strength": 1.1},
+        {"crop": (0.9, 0, 0.2, 1)},
+        {"crop": (0, 0, 0, 1)},
+        {"corners": ((0, 0), (1, 1), (1, 0), (0, 1))},
+        {"corners": ((0, 0), (1, 0), (1, 0), (0, 1))},
+    ],
+)
 def test_invalid_recipe_is_rejected(kwargs):
     with pytest.raises(ValidationError):
         EditRecipe(**kwargs)
