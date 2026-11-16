@@ -51,6 +51,7 @@ class Controls(QWidget):
         layout.addWidget(title)
         self.preset = QComboBox()
         self.preset.addItems(["No cleanup", "Gentle cleanup", "Document cleanup", "Pixel art"])
+        self.preset.setPlaceholderText("Custom settings")
         self.preset.setAccessibleName("Cleanup preset")
         layout.addWidget(self.preset)
         # currentTextChanged also supports keyboard/programmatic selection consistently.
@@ -159,13 +160,31 @@ class Controls(QWidget):
     def sync(self, recipe: EditRecipe) -> None:
         blockers = [
             QSignalBlocker(widget)
-            for widget in (self.angle, self.denoise, self.sharpen, self.pixel_art, self.upscale)
+            for widget in (
+                self.angle,
+                self.denoise,
+                self.sharpen,
+                self.pixel_art,
+                self.upscale,
+                self.preset,
+            )
         ]
         self.angle.setValue(recipe.rotation_degrees)
         self.denoise.setValue(round(recipe.denoise_strength * 100))
         self.sharpen.setValue(round(recipe.sharpen_strength * 100))
         self.pixel_art.setChecked(recipe.pixel_art)
         self.upscale.setChecked(recipe.upscale)
+        presets = {
+            (0, 0, False): "No cleanup",
+            (0.25, 0.2, False): "Gentle cleanup",
+            (0.2, 0.35, False): "Document cleanup",
+            (0, 0, True): "Pixel art",
+        }
+        name = presets.get((recipe.denoise_strength, recipe.sharpen_strength, recipe.pixel_art))
+        if name is None:
+            self.preset.setCurrentIndex(-1)
+        else:
+            self.preset.setCurrentText(name)
         self.denoise.setEnabled(not recipe.pixel_art)
         self.sharpen.setEnabled(not recipe.pixel_art)
         self.upscale.setEnabled(not recipe.pixel_art)

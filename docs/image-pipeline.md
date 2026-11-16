@@ -25,6 +25,8 @@ resolution, so fine appearance differs between reduced preview and full export.
 A 768 MiB allocation estimate and 20,000-pixel side ceiling guard rendering. This
 conservative estimate can reject inputs below 40 MP; it is not a measured hard
 bound on native-library memory. Cancellation takes effect between native calls.
+The warp estimate accounts separately for source premultiplication and output
+buffers. Cleanup excludes hidden RGB from its blur neighborhoods and preserves alpha.
 
 PNG retains alpha losslessly. WebP retains alpha at the chosen quality. JPEG
 flattens onto the selected white/black/gray background. All exports embed sRGB and

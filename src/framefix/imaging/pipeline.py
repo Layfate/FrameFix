@@ -3,10 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import cast
-
-import cv2
-import numpy as np
 
 from framefix.domain import (
     DEFAULT_LIMITS,
@@ -18,6 +14,7 @@ from framefix.domain import (
     Pixels,
     Upscaler,
 )
+from framefix.imaging.enhancement import cleanup
 from framefix.imaging.geometry import fit_preview, geometry, output_dimensions
 
 Progress = Callable[[int, str], None]
@@ -56,17 +53,7 @@ def render(
     stage(20, "Correcting geometry")
     image = geometry(image, recipe, limits=limits)
     stage(45, "Cleaning up")
-    if recipe.denoise_strength or recipe.sharpen_strength:
-        image = image.copy()
-        rgb = image[:, :, :3].copy()
-        if recipe.denoise_strength:
-            rgb = cast(Pixels, cv2.bilateralFilter(rgb, 7, 60 * recipe.denoise_strength, 5))
-        token.check()
-        if recipe.sharpen_strength:
-            blur = cv2.GaussianBlur(rgb, (0, 0), 1.0)
-            amount = 1.5 * recipe.sharpen_strength
-            rgb = np.clip(rgb.astype(np.float32) * (1 + amount) - blur * amount, 0, 255)
-        image[:, :, :3] = np.rint(rgb).astype(np.uint8)
+    image = cleanup(image, recipe.denoise_strength, recipe.sharpen_strength, token)
     stage(65, "Upscaling" if recipe.upscale else "Finishing")
     if recipe.upscale:
         assert upscaler is not None

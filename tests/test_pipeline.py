@@ -55,3 +55,18 @@ def test_cancellation_prevents_result(make_document):
     token.cancel()
     with pytest.raises(Cancelled):
         render(make_document(np.zeros((10, 10, 4))), EditRecipe(), token=token)
+
+
+@pytest.mark.parametrize("noise,sharp", [(0, 0.2), (0.7, 0), (0.25, 0.2)])
+@pytest.mark.parametrize("hidden", [(255, 0, 0, 0), (120, 80, 80, 0)])
+def test_cleanup_visible_result_is_independent_of_hidden_rgb(make_document, noise, sharp, hidden):
+    red = np.full((20, 20, 4), hidden, np.uint8)
+    green = np.full((20, 20, 4), [hidden[1], hidden[0], hidden[2], 0], np.uint8)
+    red[5:15, 5:15] = green[5:15, 5:15] = [100, 100, 100, 255]
+    recipe = EditRecipe(denoise_strength=noise, sharpen_strength=sharp)
+    result_red = render(make_document(red), recipe)
+    result_green = render(make_document(green), recipe)
+    visible = red[:, :, 3] > 0
+    np.testing.assert_array_equal(result_red[visible], result_green[visible])
+    np.testing.assert_allclose(result_red[visible, :3], 100, atol=1)
+    np.testing.assert_array_equal(result_red[:, :, 3], red[:, :, 3])

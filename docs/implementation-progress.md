@@ -15,4 +15,11 @@ Plan: `docs/superpowers/plans/2026-11-16-framefix.md`.
 - Task 5: complete. Full suite: 67 passed; mypy passes for all 21 source modules. Real Qt window screenshot inspected. Covered async open/edit/history/compare/export, manual coordinates, keyboard corner nudge, stale intent invalidation, export gating during selection, and nonblocking close during a native call.
 - Qt test correction: pytest-qt destroys registered widgets before fixture teardown. The owning fixture now waits for asynchronous close before deleting the window. Separately verified production close with a delayed real worker.
 - Task 6 verification underway: Ruff and format checks pass for 35 Python files, mypy for 21 modules, pytest 67/67. Synthetic 4.32 MP benchmark measured 0.259 s preview and 0.731 s full render+PNG; approved-model warm 64x64 inference 1.183 s. Whole-process peak including model: 710.8 MiB. See docs/benchmarks.md.
+- Final review: independent read-only review found two Important bugs (allocation undercount and hidden-RGB cleanup fringes), plus a preset reset/reapply bug. See docs/code-review.md.
+- Final: fixed allocation overlap/estimate — traced allocation regression RED→GREEN, suite 75/75. Isolated 12 MP peak fell 1186.2→668.0 MiB.
+- Final: fixed cleanup transparency — six strength/hidden-color combinations, five failures before fix, all pass after; suite 75/75.
+- Final: preset finding regraded as functional because a stale selector could not reapply its displayed setting after Reset; regression RED→GREEN, suite 75/75. No deferred minors.
+- Final: approved-model ceiling exercised at 256x256→512x512, CPU, 33.104 s startup-inclusive, 665.9 MiB separate-process peak. This is a local measurement, not a universal maximum.
+- First local Windows onedir candidate built (~289 MiB including notices/runtime) and executable loading smoke returned exit 0. Rebuilding after final fixes.
+- Final benchmark after fixes: 4.32 MP preview 0.3799 s; full render+PNG 1.0701 s; process peak including model 566.0 MiB, down from 710.8 MiB. Timings vary and the memory-safe path trades some throughput for fewer overlapping buffers.
 - Platform adaptation: progress is kept in this tracked record; shell-specific superpowers bookkeeping scripts are replaced with native PowerShell/git commands on Windows.

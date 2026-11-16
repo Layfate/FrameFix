@@ -93,8 +93,9 @@ def output_dimensions(width: int, height: int, recipe: EditRecipe) -> tuple[int,
 def geometry(image: Pixels, recipe: EditRecipe, *, limits: Limits = DEFAULT_LIMITS) -> Pixels:
     height, width = image.shape[:2]
     matrix, output_width, output_height = transform_matrix(width, height, recipe)
-    limits.check_output(output_width, output_height, width * height)
-    if not np.allclose(matrix, np.eye(3), atol=1e-9):
+    needs_warp = not np.allclose(matrix, np.eye(3), atol=1e-9)
+    limits.check_output(output_width, output_height, width * height, warp=needs_warp)
+    if needs_warp:
         if recipe.pixel_art:
             image = cast(
                 Pixels,
@@ -113,14 +114,16 @@ def geometry(image: Pixels, recipe: EditRecipe, *, limits: Limits = DEFAULT_LIMI
                 borderMode=cv2.BORDER_CONSTANT,
                 borderValue=(0, 0, 0, 0),
             )
-            alpha = np.clip(warped[:, :, 3:4], 0, 255)
-            rgb = np.divide(
-                warped[:, :, :3] * 255,
-                alpha,
-                out=np.zeros_like(warped[:, :, :3]),
-                where=alpha > 1e-5,
-            )
-            image = np.concatenate((np.clip(rgb, 0, 255), alpha), axis=2).round().astype(np.uint8)
+            del premult
+            alpha, rgb = warped[:, :, 3:4], warped[:, :, :3]
+            np.clip(alpha, 0, 255, out=alpha)
+            visible = alpha > 1e-5
+            np.divide(rgb, alpha, out=rgb, where=visible)
+            rgb *= 255
+            rgb *= visible
+            np.clip(warped, 0, 255, out=warped)
+            np.rint(warped, out=warped)
+            image = warped.astype(np.uint8)
     if recipe.crop is not None:
         left, top, right, bottom = crop_bounds(output_width, output_height, recipe.crop)
         image = image[top:bottom, left:right]

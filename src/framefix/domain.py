@@ -56,12 +56,19 @@ class Limits:
     max_render_bytes: int = 768 * 1024 * 1024
     max_dimension: int = 20_000
 
-    def check_output(self, width: int, height: int, source_pixels: int = 0) -> None:
+    def check_output(
+        self, width: int, height: int, source_pixels: int = 0, *, warp: bool = False
+    ) -> None:
         if width < 1 or height < 1 or max(width, height) > self.max_dimension:
             raise ImageError(
                 "Output dimensions exceed the supported limit (20000 pixels per side)."
             )
-        if width * height * 32 + source_pixels * 4 > self.max_render_bytes:
+        # Peak owned buffers: source RGBA + float premultiplication, float warp,
+        # and output/alpha scratch. Cleanup has a different output-sized peak.
+        required = width * height * 32 + source_pixels * 4
+        if warp:
+            required = max(required, source_pixels * 20 + width * height * 24)
+        if required > self.max_render_bytes:
             raise ImageError(
                 "This edit exceeds the 768 MiB render budget. Crop or use a smaller image."
             )

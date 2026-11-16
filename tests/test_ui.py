@@ -164,3 +164,13 @@ def test_close_during_native_work_returns_and_eventually_finishes(window, qtbot)
     release.set()
     qtbot.waitUntil(lambda: not window.jobs.busy, timeout=3000)
     assert not window.isVisible()
+
+
+def test_reset_synchronizes_preset_selector(window, qtbot, tmp_path):
+    open_sample(window, qtbot, tmp_path)
+    window.controls.preset.setCurrentText("Pixel art")
+    assert window.recipe.pixel_art
+    window.reset()
+    assert window.controls.preset.currentText() == "No cleanup"
+    window.controls.preset.setCurrentText("Pixel art")
+    assert window.recipe.pixel_art

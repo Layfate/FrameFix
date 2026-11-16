@@ -57,3 +57,22 @@ def test_suggested_crop_contains_only_valid_transformed_pixels():
     assert crop is not None
     cropped = geometry(rotated, EditRecipe(crop=crop))
     assert np.all(cropped[:, :, 3] == 255)
+
+
+def test_warp_application_allocations_fit_the_accepted_budget():
+    import tracemalloc
+
+    image = np.full((750, 1000, 4), 255, np.uint8)
+    budget = 64 * 1024 * 1024
+    tracemalloc.start()
+    try:
+        result = geometry(
+            image, EditRecipe(rotation_degrees=7), limits=Limits(max_render_bytes=budget)
+        )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert result.size > 0
+    # Input was allocated before tracing. This bounds predictable application-owned
+    # buffers, not OpenCV's untraced native allocator or the whole process RSS.
+    assert peak + image.nbytes <= budget
