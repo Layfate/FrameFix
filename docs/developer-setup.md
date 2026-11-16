@@ -27,10 +27,12 @@ Aseprite session is required.
 Run `./scripts/build_windows.ps1`. Keep the entire `dist/FrameFix/` directory
 together. The script verifies, packages replaceable libraries, copies notices and
 smoke-tests the executable. It performs no signing, installer installation, push
-or publication. The CI workflow checks Windows; a manual workflow builds a
-candidate. Neither has run on GitHub until this repository is uploaded there.
+or publication. The CI workflow runs Windows checks on pushes and pull requests;
+a separate manual workflow builds a candidate. See the repository's Actions tab
+for the results of each revision.
 
-Public release gates: clean Windows 10/11 VM validation, bundled-license and Qt
-source-availability review, dependency audit, real-photo quality corpus and
-confidence calibration, and signing/installer policy. A local build does not
-prove those gates have passed.
+Remaining validation includes clean Windows 10/11 VM coverage, broader native-library
+security review, a real-photo quality corpus, confidence calibration and signing.
+The current release includes dependency notices and matching Qt/PySide sources;
+the pinned runtime Python packages were advisory-scanned. These checks do not
+establish validation on every machine or certify all native libraries.
