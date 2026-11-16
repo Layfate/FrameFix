@@ -23,3 +23,6 @@ Plan: `docs/superpowers/plans/2026-11-16-framefix.md`.
 - First local Windows onedir candidate built (~289 MiB including notices/runtime) and executable loading smoke returned exit 0. Rebuilding after final fixes.
 - Final benchmark after fixes: 4.32 MP preview 0.3799 s; full render+PNG 1.0701 s; process peak including model 566.0 MiB, down from 710.8 MiB. Timings vary and the memory-safe path trades some throughput for fewer overlapping buffers.
 - Platform adaptation: progress is kept in this tracked record; shell-specific superpowers bookkeeping scripts are replaced with native PowerShell/git commands on Windows.
+
+- Task 6: complete for the scoped local development candidate. Final build script exited 0; rebuilt FrameFix.exe loading smoke exited 0. Ruff, formatting, mypy (22 modules) and all 75 tests pass. pip check reports no broken requirements.
+- Final scope: working source and local onedir Windows candidate, kept on feat/framefix-desktop. No remote exists, so no integration/push/publication action is applicable. Release gates and review limitations remain recorded in docs/code-review.md and docs/developer-setup.md.
