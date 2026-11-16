@@ -10,4 +10,6 @@ Plan: `docs/superpowers/plans/2026-11-16-framefix.md`.
 - Task 2: complete. Full suite: 37 passed. Shared composed geometry, premultiplied-alpha warps, crop proposals, cleanup and synthetic confidence-scored detection.
 - Task 3: complete. Full suite: 49 passed. Exclusive exports, collision at publication, cancellation cleanup and bounded latest-request worker verified.
 - Git author: commits use the explicit agent identity `Codex <codex@localhost>` because no repository/user identity was configured; no global git settings changed.
+- Task 4: complete. Full suite: 54 passed, including a real synthetic ONNX graph for exact odd-size/alpha behavior. Separately ran the approved 54,428,699-byte Swin2SR model: 32x24 -> 64x48, CPU provider active, 3.295 s including initialization. Verified upstream artifact SHA-256 `6dde3fe2440543ccae7c40d175609f83c18aeaa3d8456745c4329ef97ae744bd`.
+- Model choice: Swin2SR classical 2x instead of an unspecified Real-ESRGAN export. The pinned conversion has a documented float32 contract and upstream Apache-2.0 license. Initial AI ceiling is 65,536 input pixels, max 512 per side; large-photo inference awaits tiling.
 - Platform adaptation: progress is kept in this tracked record; shell-specific superpowers bookkeeping scripts are replaced with native PowerShell/git commands on Windows.
