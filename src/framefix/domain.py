@@ -15,6 +15,7 @@ Pixels = NDArray[np.uint8]
 Point = tuple[float, float]
 Quad = tuple[Point, Point, Point, Point]
 Crop = tuple[float, float, float, float]
+Region = tuple[int, int, int, int]  # left, top, right, bottom in pixels
 
 # A page corner can lie slightly outside the photo. This is a fraction of its side.
 CORNER_MARGIN = 0.25
@@ -61,7 +62,13 @@ class Limits:
     max_dimension: int = 20_000
 
     def check_output(
-        self, width: int, height: int, source_pixels: int = 0, *, warp: bool = False
+        self,
+        width: int,
+        height: int,
+        source_pixels: int = 0,
+        *,
+        warp: bool = False,
+        held_pixels: int = 0,
     ) -> None:
         if width < 1 or height < 1 or max(width, height) > self.max_dimension:
             raise ImageError(
@@ -72,6 +79,7 @@ class Limits:
         required = width * height * 32 + source_pixels * 4
         if warp:
             required = max(required, source_pixels * 20 + width * height * 24)
+        required += held_pixels * 4  # the rest of the open photo, loaded but not processed
         if required > self.max_render_bytes:
             raise ImageError(
                 "This edit exceeds the 768 MiB render budget. Crop or use a smaller image."

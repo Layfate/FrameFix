@@ -8,7 +8,15 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from framefix.domain import DEFAULT_LIMITS, Crop, EditRecipe, ImageError, Limits, Pixels
+from framefix.domain import (
+    DEFAULT_LIMITS,
+    Crop,
+    EditRecipe,
+    ImageError,
+    Limits,
+    Pixels,
+    Region,
+)
 from framefix.imaging.proportions import page_ratio
 
 
@@ -111,18 +119,52 @@ def output_dimensions(
     return width, height
 
 
+def _source_window(matrix: np.ndarray, window: Region, width: int, height: int) -> Region:
+    """The part of the source that a window of the result is sampled from."""
+    left, top, right, bottom = window
+    outline = np.array([[left, top, 1], [right, top, 1], [right, bottom, 1], [left, bottom, 1]])
+    points = outline @ np.linalg.inv(matrix).T
+    depth = points[:, 2]
+    if depth.min() * depth.max() <= 0:  # reaches the horizon; bounds are not meaningful
+        return 0, 0, width, height
+    points = points[:, :2] / depth[:, None]
+    limit = np.array([width, height])
+    # Cubic sampling reads two pixels past each position.
+    low = np.clip(np.floor(points.min(axis=0)) - 3, 0, limit - 1).astype(int)
+    high = np.clip(np.ceil(points.max(axis=0)) + 4, low + 1, limit).astype(int)
+    return int(low[0]), int(low[1]), int(high[0]), int(high[1])
+
+
 def geometry(
     image: Pixels,
     recipe: EditRecipe,
     *,
+    region: Region | None = None,
     lens_mm: float | None = None,
     limits: Limits = DEFAULT_LIMITS,
 ) -> Pixels:
+    """Apply the recipe's geometry; ``region`` limits the work to part of the result."""
     height, width = image.shape[:2]
-    matrix, output_width, output_height = transform_matrix(width, height, recipe, lens_mm)
+    matrix, canvas_width, canvas_height = transform_matrix(width, height, recipe, lens_mm)
     needs_warp = not np.allclose(matrix, np.eye(3), atol=1e-9)
-    limits.check_output(output_width, output_height, width * height, warp=needs_warp)
+    window: Region = (0, 0, canvas_width, canvas_height)
+    if recipe.crop is not None:
+        window = crop_bounds(canvas_width, canvas_height, recipe.crop)
+    if region is not None:
+        x, y = window[:2]
+        window = region[0] + x, region[1] + y, region[2] + x, region[3] + y
+    left, top, right, bottom = window
+    output_width, output_height = right - left, bottom - top
     if needs_warp:
+        x0, y0, x1, y1 = _source_window(matrix, window, width, height)
+        used = (x1 - x0) * (y1 - y0)
+        limits.check_output(
+            output_width, output_height, used, warp=True, held_pixels=width * height - used
+        )
+        image = image[y0:y1, x0:x1]
+        into_window = np.array([[1, 0, -left], [0, 1, -top], [0, 0, 1]], dtype=np.float64)
+        from_source = np.array([[1, 0, x0], [0, 1, y0], [0, 0, 1]], dtype=np.float64)
+        matrix = into_window @ matrix @ from_source
         if recipe.pixel_art:
             image = cast(
                 Pixels,
@@ -151,8 +193,8 @@ def geometry(
             np.clip(warped, 0, 255, out=warped)
             np.rint(warped, out=warped)
             image = warped.astype(np.uint8)
-    if recipe.crop is not None:
-        left, top, right, bottom = crop_bounds(output_width, output_height, recipe.crop)
+    else:
+        limits.check_output(output_width, output_height, width * height)
         image = image[top:bottom, left:right]
     return np.ascontiguousarray(image)
 

@@ -1,7 +1,8 @@
 import numpy as np
 import pytest
 
-from framefix.domain import CancellationToken, Cancelled, EditRecipe
+from framefix.domain import CancellationToken, Cancelled, EditRecipe, ImageError
+from framefix.imaging.geometry import fit_preview
 from framefix.imaging.pipeline import render
 
 
@@ -70,3 +71,76 @@ def test_cleanup_visible_result_is_independent_of_hidden_rgb(make_document, nois
     np.testing.assert_array_equal(result_red[visible], result_green[visible])
     np.testing.assert_allclose(result_red[visible, :3], 100, atol=1)
     np.testing.assert_array_equal(result_red[:, :, 3], red[:, :, 3])
+
+
+def photo_like(width=900, height=640, noise=10):
+    rng = np.random.default_rng(5)
+    y, x = np.mgrid[0:height, 0:width]
+    base = np.dstack([120 + 60 * np.sin(x / 40), 110 + 50 * np.cos(y / 30), 90 + (x + y) % 97])
+    pixels = np.clip(base + rng.normal(0, noise, base.shape), 0, 255).astype(np.uint8)
+    return np.dstack([pixels, np.full((height, width), 255, np.uint8)])
+
+
+@pytest.mark.parametrize(
+    "recipe",
+    [
+        EditRecipe(),
+        EditRecipe(denoise_strength=0.4, sharpen_strength=0.5),
+        EditRecipe(rotation_degrees=11, denoise_strength=0.4, sharpen_strength=0.5),
+        EditRecipe(
+            corners=((0.1, 0.05), (0.9, 0.12), (1.02, 0.97), (0.04, 0.9)),
+            rotation_degrees=-4,
+            crop=(0.1, 0.1, 0.75, 0.8),
+            denoise_strength=0.3,
+        ),
+        EditRecipe(rotation_degrees=30, pixel_art=True),
+    ],
+)
+def test_a_region_shows_the_same_pixels_as_the_export(make_document, recipe):
+    document = make_document(photo_like())
+    full = render(document, recipe)
+    height, width = full.shape[:2]
+    for left, top, right, bottom in (
+        (0, 0, 90, 70),
+        (width // 2, height // 2 - 150, width // 2 + 120, height // 2 + 140),
+        (width - 60, height - 80, width, height),
+    ):
+        part = render(document, recipe, region=(left, top, right, bottom))
+        expected = full[top:bottom, left:right].astype(int)
+        # Sampling positions are rounded separately, so allow a rare tiny difference.
+        assert part.shape == expected.shape
+        difference = np.abs(part.astype(int) - expected)
+        assert np.mean(difference) < 0.05
+        assert np.mean(difference > 3) < 0.001
+
+
+def test_a_region_outside_the_result_is_refused(make_document):
+    document = make_document(photo_like(60, 40))
+    for region in ((0, 0, 61, 40), (-1, 0, 10, 10), (5, 5, 5, 9)):
+        with pytest.raises(ImageError, match="region"):
+            render(document, EditRecipe(), region=region)
+
+
+@pytest.mark.parametrize("noise,denoise,sharpen", [(8, 0.25, 0.2), (18, 0.6, 0), (8, 0, 0.8)])
+def test_preview_shows_about_as_much_noise_as_the_export(make_document, noise, denoise, sharpen):
+    rng = np.random.default_rng(9)
+    flat = np.clip(128 + rng.normal(0, noise, (900, 1200, 3)), 0, 255).astype(np.uint8)
+    document = make_document(np.dstack([flat, np.full((900, 1200), 255, np.uint8)]))
+    recipe = EditRecipe(denoise_strength=denoise, sharpen_strength=sharpen)
+    preview = render(document, recipe, max_edge=420)
+    export = fit_preview(render(document, recipe), 420)
+    ratio = preview[:, :, 1].std() / export[:, :, 1].std()
+    assert 0.6 < ratio < 1.7
+
+
+def test_denoising_is_seamless_across_strips(make_document):
+    from framefix.imaging import enhancement
+
+    pixels = photo_like(120, 600)
+    whole = render(make_document(pixels), EditRecipe(denoise_strength=0.5))
+    original, enhancement.STRIP = enhancement.STRIP, 10_000
+    try:
+        single = render(make_document(pixels), EditRecipe(denoise_strength=0.5))
+    finally:
+        enhancement.STRIP = original
+    np.testing.assert_array_equal(whole, single)
