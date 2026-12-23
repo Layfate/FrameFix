@@ -241,6 +241,10 @@ class ImageCanvas(QGraphicsView):
         self._remove(self._sample)
         self._sample = self._overlay(image, region, 1)
         self._sample.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+        pen = QPen(QColor("#158a71"), 2)
+        pen.setCosmetic(True)
+        outline = QGraphicsRectItem(self._sample.boundingRect(), self._sample)
+        outline.setPen(pen)
         if self.zoom < 2:
             self._set_zoom(2)
         self.centerOn(self._sample)

@@ -113,6 +113,7 @@ def page_scene(
     shift: tuple[float, float] = (0, 0),
     corner_out: bool = False,
     picture: bool = False,
+    cover: bool = False,
     objects: int = 0,
     expected: bool = True,
 ) -> Scene:
@@ -120,7 +121,11 @@ def page_scene(
     height, width = page.shape[:2]
     if picture:
         page = page.copy()
-        cv2.rectangle(page, (110, 250), (740, 700), (70, 90, 130), -1)
+        left, top = int(rng.integers(60, 130)), int(rng.integers(80, 500))
+        color = tuple(int(v) for v in rng.integers(60, 215, 3))
+        cv2.rectangle(page, (left, top), (850 - left, top + 450), color, -1)
+    if cover:
+        page = cv2.convertScaleAbs(255 - page, alpha=0.6, beta=40)
     scale = size / height
     quad = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) * [width / 2, height / 2] * scale
     quad += rng.uniform(-warp, warp, (4, 2)) * [width * scale, height * scale]
@@ -243,6 +248,13 @@ SCENES: dict[str, Callable[[np.random.Generator], Scene]] = {
     "page: corner out": lambda r: page_scene(
         r, "wood", size=900, turn=(10, 25), warp=0.02, corner_out=True
     ),
+    "page: corner out, picture": lambda r: page_scene(
+        r, "wood", size=900, turn=(10, 25), warp=0.02, corner_out=True, picture=True
+    ),
+    "page: dark on light desk": lambda r: page_scene(r, "light", size=800, cover=True),
+    "none: edge missing, picture": lambda r: page_scene(
+        r, "wood", shift=(0, float(r.choice([-240, 240]))), picture=True, expected=False
+    ),
     "none: edge missing": lambda r: page_scene(r, shift=(0, 220), expected=False),
     "none: cluttered desk": desk_scene,
     "text: tilt 0-2": lambda r: text_scene(r, 0, 2, 6),
@@ -307,11 +319,12 @@ def evaluate_type(name: str, count: int, seed: int) -> Score:
     return tally((as_document(scene.rgb), scene) for scene in scenes)
 
 
-def evaluate(count: int = 10, seed: int = 1, workers: int = 1) -> dict[str, Score]:
+def evaluate(count: int = 10, seed: int = 1, workers: int = 1, only: str = "") -> dict[str, Score]:
+    names = [name for name in SCENES if only in name]
     if workers == 1:
-        return {name: evaluate_type(name, count, seed) for name in SCENES}
+        return {name: evaluate_type(name, count, seed) for name in names}
     with ProcessPoolExecutor(workers) as pool:
-        jobs = {name: pool.submit(evaluate_type, name, count, seed) for name in SCENES}
+        jobs = {name: pool.submit(evaluate_type, name, count, seed) for name in names}
         return {name: job.result() for name, job in jobs.items()}
 
 
@@ -333,6 +346,7 @@ def main() -> None:
     parser.add_argument("--count", type=int, default=10, help="generated scenes per type")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--workers", type=int, default=6, help="parallel processes")
+    parser.add_argument("--only", default="", help="run scene types containing this text")
     parser.add_argument("--photos", type=Path, help="folder of labeled photos to use instead")
     parser.add_argument("--output", type=Path, help="also save the results as JSON")
     args = parser.parse_args()
@@ -340,14 +354,14 @@ def main() -> None:
     results = (
         evaluate_photos(args.photos)
         if args.photos
-        else evaluate(args.count, args.seed, args.workers)
+        else evaluate(args.count, args.seed, args.workers, args.only)
     )
-    print(f"{'scene':24}{'correct':>9}{'wrong':>7}{'mean err':>10}{'worst':>8}")
+    print(f"{'scene':28}{'correct':>9}{'wrong':>7}{'mean err':>10}{'worst':>8}")
     for name, score in results.items():
         mean = "-" if score.mean_error is None else f"{score.mean_error:.2f}"
         worst = "-" if score.worst_error is None else f"{score.worst_error:.2f}"
         correct = f"{score.found}/{score.scenes}"
-        print(f"{name:24}{correct:>9}{score.wrong:>7}{mean:>10}{worst:>8}")
+        print(f"{name:28}{correct:>9}{score.wrong:>7}{mean:>10}{worst:>8}")
     print(
         f"Page errors are pixels at 1600 wide; tilt errors are degrees. "
         f"{time.perf_counter() - start:.0f} s"

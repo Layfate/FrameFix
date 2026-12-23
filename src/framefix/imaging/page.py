@@ -31,6 +31,7 @@ REFINE_EDGE = 2000
 MAX_LINES = 24
 MAX_CANDIDATES = 3000
 SAMPLES = 40
+SHEET_TOLERANCE = 14.0  # Lab distance that still counts as the same paper
 
 
 def find_page(image: Pixels, *, token: CancellationToken) -> tuple[Quad | None, float]:
@@ -53,7 +54,13 @@ def find_page(image: Pixels, *, token: CancellationToken) -> tuple[Quad | None, 
     scores = _score(quads, lab, edges)
     area = _areas(quads) / (colors.shape[0] * colors.shape[1])
     # A page beats a picture printed on it when both outlines are equally clear.
-    best = int(np.argmax(scores + 0.08 * np.minimum(area, 1)))
+    ranking = scores + 0.08 * np.minimum(area, 1)
+    best = int(np.argmax(ranking))
+    if _is_printed(quads[best], lab):
+        around = _encloses(quads, quads[best]) & (area > 1.2 * area[best])
+        if not around.any():
+            return None, 0.0
+        best = int(np.argmax(np.where(around, ranking, -1)))
     confidence = float(scores[best])
     if confidence < 0.4:
         return None, 0.0
@@ -280,7 +287,8 @@ def _score(quads: Floats, lab: NDArray[np.float32], edges: Pixels) -> Floats:
     offset = normals[:, :, None] * 6
     near = (cv2.dilate(edges, np.ones((9, 9), np.uint8)) > 0).astype(np.float32)
     on_edge = _lookup(near[:, :, None], positions)[..., 0]
-    step = _lookup(lab, positions + offset) - _lookup(lab, positions - offset)
+    inside = _lookup(lab, positions + offset)
+    step = inside - _lookup(lab, positions - offset)
     visible = np.isfinite(step[..., 0]) & np.isfinite(on_edge)
     seen = np.maximum(visible.sum(axis=2), 1)
     step = np.where(visible[..., None], step, 0)
@@ -294,7 +302,74 @@ def _score(quads: Floats, lab: NDArray[np.float32], edges: Pixels) -> Floats:
     support = np.where(visible.mean(axis=2) >= 0.6, support, 0)
     # Strong slant is possible, but usually means scene structure rather than a page.
     slant = np.maximum(_corner_cosines(quads).max(axis=1) - 0.35, 0)
-    return cast(Floats, 0.6 * support.min(axis=1) + 0.4 * support.mean(axis=1) - slant)
+    # A line printed on the page is not its edge: the paper carries on past the line's
+    # ends, or the color changes the opposite way from the page's real edges.
+    inside = np.where(visible[..., None], inside, np.nan).reshape(len(quads), -1, 3)
+    paper = np.nan_to_num(np.nanmedian(inside, axis=1, keepdims=True))
+    same = np.linalg.norm(np.nan_to_num(inside) - paper, axis=2).reshape(visible.shape) < 8
+    continues = (visible & same & (np.linalg.norm(step, axis=3) < 3)).sum(axis=2) / seen
+    opposed = ((typical * np.median(typical, axis=1, keepdims=True)).sum(axis=2) < 0).any(axis=1)
+    overrun = (_overrun(quads, typical, lab, near) > 0.7).any(axis=1)
+    doubt = slant + continues.max(axis=1) + 0.3 * opposed + 0.3 * overrun
+    return cast(Floats, 0.6 * support.min(axis=1) + 0.4 * support.mean(axis=1) - doubt)
+
+
+def _overrun(
+    quads: Floats, typical: Floats, lab: NDArray[np.float32], near: NDArray[np.float32]
+) -> Floats:
+    """How clearly both neighbors of each side carry on past it; a page's edges stop."""
+    ahead = np.roll(quads, -1, axis=1)
+    steps = np.linspace(0.03, 0.12, 10)[None, None, :, None]
+    _, normals = _side_samples(quads, 2)
+    offset = normals[:, :, None] * 6
+
+    def beyond(corner: Floats, direction: Floats) -> Floats:
+        positions = corner[:, :, None] + direction[:, :, None] * steps
+        step = _lookup(lab, positions + offset) - _lookup(lab, positions - offset)
+        contrast = np.linalg.norm(typical, axis=2)[..., None]
+        along = (step * typical[:, :, None]).sum(axis=3) / np.maximum(contrast, 1e-6)
+        edge = _lookup(near[:, :, None], positions)[..., 0]
+        # Comparisons with NaN, outside the photo, count as no evidence.
+        return cast(Floats, ((edge > 0) & (along > 0.5 * contrast)).mean(axis=2))
+
+    past_end = beyond(ahead, ahead - quads)
+    past_start = beyond(quads, quads - ahead)
+    # Side i sits between the end of side i-1 and the start of side i+1.
+    return np.minimum(np.roll(past_end, 1, axis=1), np.roll(past_start, -1, axis=1))
+
+
+def _is_printed(quad: Floats, lab: NDArray[np.float32]) -> bool:
+    """Whether a box lies on a lighter sheet that has edges of its own.
+
+    A desk usually runs out of the photo on most sides; a sheet of paper does not.
+    """
+    positions, normals = _side_samples(quad[None], SAMPLES)
+    offset = normals[:, :, None] * 6
+    around = _lookup(lab, positions - offset).reshape(-1, 3)
+    around = around[np.isfinite(around[:, 0])]
+    within = _lookup(lab, positions + offset).reshape(-1, 3)
+    if not len(around):
+        return False
+    sheet = np.median(around, axis=0)
+    if sheet[0] <= np.nanmedian(within[:, 0]):
+        return False
+    alike = np.linalg.norm(lab - sheet, axis=2) < SHEET_TOLERANCE
+    if np.mean(np.linalg.norm(around - sheet, axis=1) < SHEET_TOLERANCE) < 0.75:
+        return False
+    _, labels = cv2.connectedComponents(alike.astype(np.uint8))
+    beside = _lookup(labels[:, :, None].astype(np.float32), positions - offset).ravel()
+    beside = beside[np.isfinite(beside) & (beside > 0)]
+    region = labels == int(np.bincount(beside.astype(np.int64)).argmax())
+    borders = (region[0], region[-1], region[:, 0], region[:, -1])
+    return sum(float(border.mean()) > 0.05 for border in borders) <= 2
+
+
+def _encloses(quads: Floats, inner: Floats) -> NDArray[np.bool_]:
+    """Which clockwise quads contain every corner of another one."""
+    sides = (np.roll(quads, -1, axis=1) - quads)[:, :, None]
+    reach = inner[None, None] - quads[:, :, None]
+    cross = sides[..., 0] * reach[..., 1] - sides[..., 1] * reach[..., 0]
+    return cast(NDArray[np.bool_], (cross > 0).all(axis=(1, 2)))
 
 
 def _refine(image: Pixels, corners: Floats) -> Floats:

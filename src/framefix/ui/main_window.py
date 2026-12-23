@@ -735,7 +735,7 @@ class MainWindow(QMainWindow):
             self.controls.upscale_label.setText(self._upscale_note())
             self.status_label.setText("AI sample ready · nothing was exported")
             self.notice.setText(
-                "The square in the middle shows AI 2×; around it is the normal result. "
+                "The outlined square shows AI 2×; around it is the normal result. "
                 "Any edit removes the sample."
             )
         elif event.name == "analysis":
