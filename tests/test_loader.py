@@ -70,3 +70,23 @@ def test_invalid_profile_fails_clearly(tmp_path):
     Image.new("RGB", (4, 4)).save(path, icc_profile=b"garbage")
     with pytest.raises(ImageError, match="profile"):
         load_image(path)
+
+
+@pytest.mark.parametrize(("mode", "color"), [("L", 100), ("LA", (100, 200)), ("1", 1)])
+def test_grayscale_with_an_rgb_profile_opens(tmp_path, mode, color):
+    path = tmp_path / "gray.png"
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    Image.new(mode, (6, 6), color).save(path, icc_profile=profile)
+    doc = load_image(path)
+    level = 255 if mode == "1" else 100
+    np.testing.assert_allclose(doc.rgba[0, 0, :3], level, atol=1)
+    assert doc.rgba[0, 0, 3] == (200 if mode == "LA" else 255)
+
+
+def test_profile_for_another_color_type_is_ignored_with_a_warning(tmp_path):
+    path = tmp_path / "mismatch.png"
+    lab = ImageCms.ImageCmsProfile(ImageCms.createProfile("LAB")).tobytes()
+    Image.new("RGB", (6, 6), (10, 120, 200)).save(path, icc_profile=lab)
+    doc = load_image(path)
+    assert doc.rgba[0, 0].tolist() == [10, 120, 200, 255]
+    assert any("profile" in warning for warning in doc.warnings)

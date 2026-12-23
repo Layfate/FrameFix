@@ -19,6 +19,15 @@ def srgb_profile() -> bytes:
     return ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
 
 
+def _profile_input(image: Image.Image, space: str) -> Image.Image | None:
+    """The image in the profile's own color type, or None when they do not match."""
+    if space == "RGB":
+        return None if image.mode in {"CMYK", "LAB"} else image.convert("RGB")
+    if space == "GRAY":
+        return image.convert("L") if image.mode in {"1", "L", "LA"} else None
+    return image if image.mode == {"CMYK": "CMYK", "Lab": "LAB"}.get(space) else None
+
+
 def load_image(
     path: Path, *, limits: Limits = DEFAULT_LIMITS, token: CancellationToken | None = None
 ) -> ImageDocument:
@@ -63,17 +72,18 @@ def load_image(
                 if profile:
                     try:
                         source = ImageCms.ImageCmsProfile(io.BytesIO(profile))
-                        base = (
-                            image
-                            if image.mode in {"RGB", "CMYK", "LAB", "L"}
-                            else image.convert("RGB")
-                        )
-                        converted = ImageCms.profileToProfile(
-                            base, source, ImageCms.createProfile("sRGB"), outputMode="RGB"
-                        )
-                        if converted is None:
-                            raise ImageError("Color profile conversion produced no image.")
-                        image = converted
+                        base = _profile_input(image, source.profile.xcolor_space.strip())
+                        if base is None:
+                            notes.append(
+                                "The color profile does not fit this image and was ignored."
+                            )
+                        else:
+                            converted = ImageCms.profileToProfile(
+                                base, source, ImageCms.createProfile("sRGB"), outputMode="RGB"
+                            )
+                            if converted is None:
+                                raise ImageError("Color profile conversion produced no image.")
+                            image = converted
                     except (ImageCms.PyCMSError, OSError, ValueError) as error:
                         raise ImageError(
                             "Cannot read or convert this image's color profile."

@@ -38,6 +38,7 @@ from framefix.domain import (
     History,
     ImageDocument,
     Quad,
+    turn_crop,
 )
 from framefix.imaging.detection import analyze
 from framefix.imaging.exporter import ExportOptions, export_image
@@ -67,6 +68,7 @@ class MainWindow(QMainWindow):
         self._upscaler: OnnxUpscaler | None = None
         self._lock_operation: str | None = None
         self._closing = False
+        self._analysis_wanted = False
         self._saved_path: Path | None = None
         self.model_directory = (
             model_directory
@@ -254,9 +256,16 @@ class MainWindow(QMainWindow):
             return
         try:
             pixel_art = self.controls.pixel_art.isChecked()
+            crop = self.recipe.crop
+            if crop is not None:
+                # A crop belongs to one rotated canvas; only quarter turns map exactly.
+                crop = turn_crop(crop, self.controls.angle.value() - self.recipe.rotation_degrees)
+                if crop is None:
+                    self.notice.setText("Rotation changed, so the crop was cleared. Crop again.")
             self._recipe = replace(
                 self.recipe,
                 rotation_degrees=self.controls.angle.value(),
+                crop=crop,
                 denoise_strength=0 if pixel_art else self.controls.denoise.value() / 100,
                 sharpen_strength=0 if pixel_art else self.controls.sharpen.value() / 100,
                 pixel_art=pixel_art,
@@ -270,7 +279,17 @@ class MainWindow(QMainWindow):
     def _intent_changed(self, intent: str) -> None:
         self.suggestion = GeometrySuggestion(diagnostics="Analyzing the selected image type…")
         self.notice.setText(self.suggestion.diagnostics)
-        self._submit_preview(analyze_image=True)
+        self._analysis_wanted = True
+        # Drop any preview or analysis for the old type; _run_idle_work restarts what is needed.
+        self._submit_preview()
+
+    def _run_idle_work(self) -> None:
+        """Analysis waits for edits instead of being replaced by them."""
+        if self.jobs.busy or self._lock_operation or self._closing or not self.document:
+            return
+        if self._analysis_wanted:
+            document, intent = self.document, self.controls.intent.currentData()
+            self.jobs.submit("analysis", lambda token, _: analyze(document, intent, token=token))
 
     def _flush_controls(self) -> None:
         self.preview_timer.stop()
@@ -287,19 +306,16 @@ class MainWindow(QMainWindow):
         self.controls.sync(recipe)
         self._submit_preview()
 
-    def _submit_preview(self, *, analyze_image: bool = False) -> None:
+    def _submit_preview(self) -> None:
         if not self.document or self._lock_operation or self._closing:
             return
         document, recipe = self.document, self.recipe
-        intent = self.controls.intent.currentData()
 
         def work(token: CancellationToken, progress: Any) -> Any:
             upscaler = self._get_upscaler() if recipe.upscale else None
-            image = render(
+            return render(
                 document, recipe, max_edge=1400, token=token, progress=progress, upscaler=upscaler
             )
-            suggestion = analyze(document, intent, token=token) if analyze_image else None
-            return image, suggestion
 
         self.jobs.submit("preview", work)
         self._sync_actions()
@@ -543,8 +559,18 @@ class MainWindow(QMainWindow):
         else:
             self.jobs.cancel()
             self._lock_operation = None
+            if self._analysis_wanted:
+                self._finish_analysis(
+                    GeometrySuggestion(diagnostics="Analysis cancelled. Adjust manually.")
+                )
             self.status_label.setText("Cancelled. Source and edits retained.")
         self._sync_actions()
+
+    def _finish_analysis(self, suggestion: GeometrySuggestion) -> None:
+        self._analysis_wanted = False
+        self.suggestion = suggestion
+        if self.canvas.mode == "view":  # keep crop and corner instructions readable
+            self.notice.setText(suggestion.diagnostics)
 
     def _poll(self) -> None:
         for event in self.jobs.poll():
@@ -556,17 +582,21 @@ class MainWindow(QMainWindow):
                 self._result(event)
             elif event.kind in {"error", "cancelled"}:
                 self._lock_operation = None
+                if event.name == "analysis":
+                    self._finish_analysis(GeometrySuggestion())
                 if event.kind == "error":
                     self._show_error(event.error)
                 else:
                     self.status_label.setText("Cancelled. No partial export was published.")
         if self._closing and not self.jobs.busy:
             self.close()
+        self._run_idle_work()
         self._sync_actions()
 
     def _result(self, event: JobEvent) -> None:
         if event.name == "load":
             self.document, preview, self.suggestion = event.value
+            self._analysis_wanted = False
             self.history = History()
             self._recipe = EditRecipe()
             self.controls.sync(self.recipe)
@@ -583,12 +613,11 @@ class MainWindow(QMainWindow):
             self.notice.setText(" ".join(self.document.warnings) or self.suggestion.diagnostics)
             self.status_label.setText("Ready · source preserved")
         elif event.name == "preview":
-            image, suggestion = event.value
+            image = event.value
             self.canvas.set_result(image, keep_mode=self.canvas.mode == "perspective")
-            if suggestion:
-                self.suggestion = suggestion
-                self.notice.setText(suggestion.diagnostics)
             self.status_label.setText(f"Preview ready · {image.shape[1]:,} × {image.shape[0]:,}")
+        elif event.name == "analysis":
+            self._finish_analysis(event.value)
         elif event.name in {"crop", "crop-proposal"}:
             image, proposal = event.value
             self.canvas.set_result(image)

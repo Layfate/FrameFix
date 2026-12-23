@@ -94,6 +94,17 @@ def validate_quad(corners: Quad) -> None:
         raise ValidationError("Corners must form a convex TL, TR, BR, BL quadrilateral.")
 
 
+def turn_crop(crop: Crop, degrees: float) -> Crop | None:
+    """The same content after an extra counterclockwise turn; None unless it is exact."""
+    quarters = degrees / 90
+    if abs(quarters - round(quarters)) > 1e-9:
+        return None
+    x, y, w, h = crop
+    for _ in range(round(quarters) % 4):
+        x, y, w, h = y, max(0.0, 1 - x - w), h, w
+    return x, y, w, h
+
+
 @dataclass(frozen=True)
 class EditRecipe:
     rotation_degrees: float = 0.0

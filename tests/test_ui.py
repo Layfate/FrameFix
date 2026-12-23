@@ -174,3 +174,53 @@ def test_reset_synchronizes_preset_selector(window, qtbot, tmp_path):
     assert window.controls.preset.currentText() == "No cleanup"
     window.controls.preset.setCurrentText("Pixel art")
     assert window.recipe.pixel_art
+
+
+def test_editing_during_analysis_keeps_the_suggestion(window, qtbot, tmp_path):
+    path = tmp_path / "page.png"
+    page = Image.new("RGB", (800, 600), (40, 40, 40))
+    page.paste((245, 245, 245), (150, 80, 650, 520))
+    page.save(path)
+    window.open_path(path)
+    qtbot.waitUntil(lambda: window.document is not None and not window.jobs.busy, timeout=10000)
+    window.controls.intent.setCurrentIndex(1)
+    window.set_recipe(replace(window.recipe, denoise_strength=0.3))
+    qtbot.waitUntil(lambda: window.suggestion.perspective_confidence > 0.8, timeout=10000)
+    assert "Analyzing" not in window.notice.text()
+
+
+def test_cancelled_analysis_does_not_stay_pending(window, qtbot, tmp_path):
+    open_sample(window, qtbot, tmp_path)
+    window.controls.intent.setCurrentIndex(1)
+    window.cancel_job()
+    qtbot.waitUntil(lambda: not window.jobs.busy, timeout=5000)
+    qtbot.wait(60)
+    assert not window.jobs.busy
+    assert "Analyzing" not in window.notice.text()
+
+
+def test_rotating_after_a_crop_clears_it_and_says_so(window, qtbot, tmp_path):
+    open_sample(window, qtbot, tmp_path)
+    window.set_recipe(replace(window.recipe, crop=(0.1, 0.1, 0.8, 0.8)))
+    window.controls.angle.setValue(25)
+    assert window.recipe.rotation_degrees == 25
+    assert window.recipe.crop is None
+    assert "crop" in window.notice.text().lower()
+
+
+def test_quarter_turn_keeps_the_same_cropped_content(window, qtbot, tmp_path):
+    from framefix.imaging.pipeline import render
+
+    path = tmp_path / "quarters.png"
+    image = Image.new("RGB", (80, 60), "red")
+    image.paste("blue", (0, 0, 40, 30))
+    image.save(path)
+    window.open_path(path)
+    qtbot.waitUntil(lambda: window.document is not None and not window.jobs.busy, timeout=10000)
+    window.set_recipe(replace(window.recipe, crop=(0, 0, 0.5, 0.5)))
+    for angle, size in ((90, (40, 30)), (-180, (30, 40)), (-90, (40, 30)), (0, (30, 40))):
+        window.controls.angle.setValue(angle)
+        assert window.recipe.crop is not None
+        result = render(window.document, window.recipe)
+        assert result.shape[:2] == size
+        assert (result[:, :, :3] == (0, 0, 255)).all()
