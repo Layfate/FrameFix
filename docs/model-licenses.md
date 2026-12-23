@@ -15,12 +15,13 @@ The manifest matches the published Hugging Face LFS hash and the separately
 downloaded development artifact. Input `pixel_values` is float32 RGB NCHW [0,1].
 Symmetric padding makes dimensions multiples of eight. Output `reconstruction`
 must be finite `[1,3,2H,2W]`, then is cropped to exact unpadded 2x dimensions.
-The CPU provider uses two intra-op threads, one inter-op thread and no CPU arena.
+The CPU provider uses four intra-op threads, one inter-op thread and no CPU arena.
 Verified bytes are read again before session creation. No pickle or arbitrary
 model path is executed by the app. Integrity checks are not an ONNX sandbox.
 
-Initial ceiling: 65,536 pixels and 512 per side after full-resolution geometry/crop,
-checked even for reduced previews. Larger inputs need future tiling. RGB uses a
+Ceiling: 6 megapixels and 10,000 per side after full-resolution geometry/crop, checked
+before rendering. Larger images than one 128-pixel tile are processed in overlapping
+tiles, with cancellation between them. RGB uses a
 white matte; alpha resizes separately, then the matte is removed. Very low-alpha
 edges can amplify model differences; inspect transparency before export.
 

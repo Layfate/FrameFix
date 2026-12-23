@@ -16,11 +16,26 @@ Perspective/rotation share one cubic, premultiplied-alpha resampling. Pixel-art
 mode uses nearest neighbor with cleanup/AI off. Zero settings preserve pixels.
 
 Corners divide oriented-source coordinates by width-1 / height-1, in TL/TR/BR/BL
-order. They must be finite, clockwise, convex and inside the source. Crop is
+order. They must be finite, clockwise, convex and at most 25% of a side outside the
+source, because a page corner can be just out of frame. Crop is
 normalized x/y/width/height in the resulting canvas, rounded to pixel edges.
-Analysis caps the source long edge at 1000 pixels; preview at 1400. Scale rounding
-can produce one-pixel differences. Cleanup kernels operate at their render
-resolution, so fine appearance differs between reduced preview and full export.
+Analysis finds a page at 1000 pixels on the long edge and refines its corners at 2000.
+Previews are capped at 1400. Scale rounding can produce one-pixel differences.
+
+A corrected page gets its real proportions from its four corners (Zhang and He, 2007).
+When it is tilted about one axis only, the corners do not reveal the lens, so EXIF
+focal length is used, or else a typical 27 mm phone lens, and the result is labeled an
+estimate. The foreshortened side is enlarged; the other side is never shrunk.
+
+Denoising averages similar patches for brightness (non-local means) and smooths color
+along brightness edges. It works in strips, so it can be cancelled, without seams.
+Cleanup is weakened and shrunk to match the preview's scale; this approximates the
+export. A region render (`render(..., region=...)`) is not an approximation: it runs
+the export's own steps on part of the image and supplies the 100% view.
+
+AI 2x runs on 128-pixel tiles that share at least 16 pixels with each neighbor, and
+each seam is cut in the middle of that overlap. On two sample photos, tiled output
+differed from one pass by at most 4 of 255 levels.
 
 A 768 MiB allocation estimate and 20,000-pixel side ceiling guard rendering. This
 conservative estimate can reject inputs below 40 MP; it is not a measured hard

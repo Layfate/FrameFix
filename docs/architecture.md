@@ -26,6 +26,9 @@ latest replacement. Progress likewise holds one event. Cancellation invalidates
 delivery or checks a token at the next stage; it never kills a native call. Export
 and installation may return success if cancellation arrives after publication.
 
+Page analysis and the 100% view run only while no other job is active, so an edit can
+replace them without losing the request. AI never runs for an ordinary preview.
+
 History stores recipes rather than images. Changing image type immediately
 invalidates prior analysis. Perspective selection displays the source; crop
 selection displays the uncropped transformed result. Export and comparison are

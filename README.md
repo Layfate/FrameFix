@@ -28,7 +28,7 @@ FrameFix helps you straighten tilted images, correct document perspective, and
 apply controlled cleanup. Review each adjustment, compare it with the original,
 and export a new file. Your source stays intact, and processing stays on your device.
 
-![FrameFix desktop interface showing the official logo and image editing controls](docs/screenshots/framefix.png)
+![FrameFix desktop interface showing a photographed page corrected to its true A4 shape](docs/screenshots/framefix.png)
 
 ## Download
 
@@ -55,12 +55,12 @@ for version-specific details and limitations.
 | Task | What FrameFix provides |
 |---|---|
 | Align | Rotation suggestions with confidence indicators and manual angle controls |
-| Correct perspective | Document-boundary detection and draggable or numeric four-corner adjustment |
+| Correct perspective | Page detection, true page proportions (automatic, A4, Letter, square or custom) and draggable or numeric corners |
 | Crop | Manual crop selection and an optional, visible border-crop proposal |
 | Clean up | Adjustable denoising and sharpening, plus a pixel-art preservation mode |
-| Review | Original/result comparison, zoom, pan, and recipe-based undo/redo |
+| Review | Original/result comparison, a true 100% view of the pixels that will be exported, zoom, pan, and undo/redo |
 | Export | PNG, JPEG, and WebP output to a new file with overwrite protection |
-| Upscale | Optional, verified Swin2SR 2x inference on CPU |
+| Upscale | Optional, verified Swin2SR 2x on CPU, with a quick sample, a time estimate, and cancel |
 
 **Import:** PNG, JPEG, WebP, BMP, and supported TIFF variants. EXIF orientation is
 applied on import, and embedded color profiles are normalized to sRGB.
@@ -81,9 +81,11 @@ Geometry, cleanup, and export work without an AI model. To use AI 2x, open the
 **Upscale** section and explicitly download or import the approved model. Files
 are checksum-verified before use; model weights are not bundled with the app.
 
-The initial AI input limit is **65,536 pixels**, with at most **512 pixels per side**
-after geometry and crop. Larger images need a smaller crop; tiled inference is not
-included. AI can change fine detail, so review the result before exporting.
+AI runs only when you export, or when you choose **Try AI on the middle of this view**
+to check one small square first. The input can be up to **6 megapixels** after geometry
+and crop. It runs on the processor and is slow: about 8 minutes per megapixel on a
+Ryzen 7 5700X. The app shows an estimate before you export, and you can cancel between
+tiles. AI can change fine detail, so review the result.
 
 For a source installation, first install the optional runtime:
 
@@ -108,8 +110,11 @@ Editing uses **8-bit sRGB**. Multi-frame images load the first frame/page with a
 warning. Inputs are limited to 40 MP / 256 MiB; render-memory guards can reject
 smaller images when an edit requires too much allocation.
 
-Automatic detection is heuristic and can decline to suggest a correction. Reduced
-previews and full-resolution cleanup can differ in fine detail. Atomic exports
+Automatic detection is heuristic and can decline to suggest a correction. It has been
+measured on generated scenes, not on a broad set of real photos. Page shape is an
+estimate when a page is tilted in one direction only and the photo has no lens data;
+the app says so, and you can choose the shape yourself. A fitted preview approximates
+cleanup; use **100%** to judge noise and sharpness. Atomic exports
 need hard-link support, normally NTFS. Native processing may finish its current
 stage before cancellation takes effect.
 
@@ -125,8 +130,8 @@ stage before cancellation takes effect.
 | Mouse wheel / drag | Zoom / pan outside selection modes |
 | Arrow keys on a focused corner | Nudge the corner; hold `Shift` for a larger step |
 
-**100% preview** means one display pixel per reduced-preview pixel. The preview's
-longest source edge is capped at 1400 pixels.
+**100%** means one screen pixel per exported pixel. When you zoom in past the
+1400-pixel preview, the visible part is rendered from the full-size image.
 
 ## Development
 

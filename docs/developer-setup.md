@@ -20,6 +20,9 @@ python -m venv .venv
 .venv\Scripts\python scripts/benchmark.py --output artifacts/benchmark.json
 ```
 
+After changing detection, run `scripts/evaluate.py` with a seed you did not tune on.
+`--only` limits it to matching scene types; `--photos DIR` uses your own labeled photos.
+
 Fixtures are generated. Qt tests run real windows and actual jobs and need a
 desktop or the Qt offscreen platform. No user image, network, model, credential or
 Aseprite session is required.
