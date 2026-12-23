@@ -113,6 +113,7 @@ def page_scene(
     shift: tuple[float, float] = (0, 0),
     corner_out: bool = False,
     picture: bool = False,
+    objects: int = 0,
     expected: bool = True,
 ) -> Scene:
     page = text_page(int(rng.integers(0, 4)))
@@ -135,19 +136,57 @@ def page_scene(
         quad.astype(np.float32),
     )
     image = desk(rng, kind)
+    clutter(rng, image, objects)
     cv2.warpPerspective(page, matrix, (WIDTH, HEIGHT), dst=image, borderMode=cv2.BORDER_TRANSPARENT)
     return Scene(finish(rng, image, noise, blur, shadow), "document", quad if expected else None)
 
 
-def desk_scene(rng: np.random.Generator) -> Scene:
-    """A desk with clutter but no page."""
-    image = desk(rng, "wood" if rng.random() < 0.5 else "dark")
-    for _ in range(6):
+def clutter(rng: np.random.Generator, image: np.ndarray, count: int) -> None:
+    for _ in range(count):
         center = (int(rng.integers(0, WIDTH)), int(rng.integers(0, HEIGHT)))
         color = tuple(int(v) for v in rng.integers(30, 230, 3))
         cv2.circle(image, center, int(rng.integers(40, 160)), color, -1, 16)
         end = (int(rng.integers(0, WIDTH)), int(rng.integers(0, HEIGHT)))
         cv2.line(image, center, end, color, int(rng.integers(4, 18)), 16)
+
+
+def covered_scene(rng: np.random.Generator) -> Scene:
+    """A thumb-sized object over one side and another over one corner."""
+    scene = page_scene(rng, "wood", size=900)
+    assert scene.corners is not None
+    side = int(rng.integers(0, 4))
+    a, b = scene.corners[side], scene.corners[(side + 1) % 4]
+    middle = a + (b - a) * rng.uniform(0.35, 0.65)
+    for point, radius in ((middle, 55), (scene.corners[(side + 2) % 4], 40)):
+        center = (round(float(point[0])), round(float(point[1])))
+        cv2.circle(scene.rgb, center, radius, (205, 150, 125), -1, 16)
+    return scene
+
+
+def curved_scene(rng: np.random.Generator) -> Scene:
+    """Lens-like bowing: sides bend up to about 6 pixels while the corners stay put."""
+    scene = page_scene(rng, "wood", size=900)
+    assert scene.corners is not None
+    y, x = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
+    low, high = scene.corners.min(axis=0), scene.corners.max(axis=0)
+    across = np.clip((x - low[0]) / (high[0] - low[0]), 0, 1)
+    down = np.clip((y - low[1]) / (high[1] - low[1]), 0, 1)
+    bow_x = 6 * np.sin(np.pi * down) * np.cos(np.pi * across)
+    bow_y = 6 * np.sin(np.pi * across) * np.cos(np.pi * down)
+    bent = cv2.remap(
+        scene.rgb,
+        (x + bow_x).astype(np.float32),
+        (y + bow_y).astype(np.float32),
+        cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    return Scene(bent, "document", scene.corners)
+
+
+def desk_scene(rng: np.random.Generator) -> Scene:
+    """A desk with clutter but no page."""
+    image = desk(rng, "wood" if rng.random() < 0.5 else "dark")
+    clutter(rng, image, 6)
     return Scene(finish(rng, image, 6, 0, False), "document")
 
 
@@ -194,6 +233,9 @@ SCENES: dict[str, Callable[[np.random.Generator], Scene]] = {
     "page: shadow": lambda r: page_scene(r, "wood", shadow=True),
     "page: blurred": lambda r: page_scene(r, blur=3),
     "page: with picture": lambda r: page_scene(r, "wood", picture=True),
+    "page: among clutter": lambda r: page_scene(r, "wood", size=800, objects=8),
+    "page: partly covered": covered_scene,
+    "page: bowed sides": curved_scene,
     "page: small": lambda r: page_scene(
         r, "wood", size=640, shift=(float(r.uniform(-250, 250)), float(r.uniform(-120, 120)))
     ),

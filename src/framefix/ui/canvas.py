@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRect, QRectF, QSizeF, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from framefix.branding import logo_path
-from framefix.domain import Crop, Pixels, Quad
+from framefix.domain import CORNER_MARGIN, Crop, Pixels, Quad
 
 DEFAULT_CORNERS: Quad = ((0.03, 0.03), (0.97, 0.03), (0.97, 0.97), (0.03, 0.97))
 
@@ -56,10 +56,13 @@ class _Handle(QGraphicsEllipseItem):
 
     def itemChange(self, change: QGraphicsItem.GraphicsItemChange, value: Any) -> Any:
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionChange and self.scene():
+            # A page corner may lie just outside the photo.
             rect = self.canvas.image_item.boundingRect()
+            width, height = rect.width() - 1, rect.height() - 1
+            low, high = -CORNER_MARGIN, 1 + CORNER_MARGIN
             return QPointF(
-                min(max(value.x(), 0), rect.width() - 1),
-                min(max(value.y(), 0), rect.height() - 1),
+                min(max(value.x(), low * width), high * width),
+                min(max(value.y(), low * height), high * height),
             )
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
             self.canvas.update_corner_lines()
@@ -146,7 +149,10 @@ class ImageCanvas(QGraphicsView):
 
     def fit(self) -> None:
         if not self.image_item.pixmap().isNull():
-            self.fitInView(self.image_item, Qt.AspectRatioMode.KeepAspectRatio)
+            area = self.image_item.sceneBoundingRect()
+            for handle in self.handles:
+                area = area.united(QRectF(handle.pos(), QSizeF(1, 1)))
+            self.fitInView(area, Qt.AspectRatioMode.KeepAspectRatio)
             self._fit = True
             self.zoom_changed.emit(self.transform().m11())
 
@@ -198,6 +204,9 @@ class ImageCanvas(QGraphicsView):
             self.scene().addItem(handle)
             self.handles.append(handle)
         self.update_corner_lines()
+        # Leave room to reach a corner that is outside the photo.
+        side_x, side_y = rect.width() * CORNER_MARGIN, rect.height() * CORNER_MARGIN
+        self.scene().setSceneRect(rect.adjusted(-side_x, -side_y, side_x, side_y))
         self.fit()
 
     def update_corner_lines(self) -> None:

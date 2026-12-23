@@ -31,6 +31,7 @@ framefix = ["assets/*.png", "assets/*.ico"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["scripts"]
 qt_api = "pyside6"
 addopts = "-ra"
 

@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from framefix.branding import application_icon, logo_path
 from framefix.domain import (
+    CORNER_MARGIN,
     CancellationToken,
     EditRecipe,
     FrameFixError,
@@ -375,7 +376,7 @@ class MainWindow(QMainWindow):
             pair = []
             for axis, value in (("X", x), ("Y", y)):
                 spin = QDoubleSpinBox()
-                spin.setRange(0, 100)
+                spin.setRange(-100 * CORNER_MARGIN, 100 + 100 * CORNER_MARGIN)
                 spin.setDecimals(2)
                 spin.setSuffix("%")
                 spin.setValue(value * 100)

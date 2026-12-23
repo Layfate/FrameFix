@@ -16,6 +16,9 @@ Point = tuple[float, float]
 Quad = tuple[Point, Point, Point, Point]
 Crop = tuple[float, float, float, float]
 
+# A page corner can lie slightly outside the photo. This is a fraction of its side.
+CORNER_MARGIN = 0.25
+
 
 class FrameFixError(Exception):
     """An actionable failure safe to display to the user."""
@@ -80,8 +83,9 @@ DEFAULT_LIMITS = Limits()
 def validate_quad(corners: Quad) -> None:
     if len(corners) != 4 or any(len(p) != 2 for p in corners):
         raise ValidationError("Select exactly four corners in clockwise order.")
-    if any(not math.isfinite(v) or not 0 <= v <= 1 for p in corners for v in p):
-        raise ValidationError("Perspective corners must be inside the source image.")
+    low, high = -CORNER_MARGIN, 1 + CORNER_MARGIN
+    if any(not math.isfinite(v) or not low <= v <= high for p in corners for v in p):
+        raise ValidationError("Perspective corners must be inside or just outside the image.")
     crosses = []
     for i in range(4):
         a, b, c = corners[i], corners[(i + 1) % 4], corners[(i + 2) % 4]

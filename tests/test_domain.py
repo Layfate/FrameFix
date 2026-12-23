@@ -16,11 +16,17 @@ from framefix.domain import EditRecipe, History, ValidationError
         {"crop": (0, 0, 0, 1)},
         {"corners": ((0, 0), (1, 1), (1, 0), (0, 1))},
         {"corners": ((0, 0), (1, 0), (1, 0), (0, 1))},
+        {"corners": ((0, 0), (1, 0), (1, 1.3), (0, 1))},
     ],
 )
 def test_invalid_recipe_is_rejected(kwargs):
     with pytest.raises(ValidationError):
         EditRecipe(**kwargs)
+
+
+def test_page_corner_may_lie_slightly_outside_the_photo():
+    corners = ((0, 0), (1, 0), (1.05, 1.1), (0, 1))
+    assert EditRecipe(corners=corners).corners == corners
 
 
 def test_history_undo_redo_branch_and_reset():
