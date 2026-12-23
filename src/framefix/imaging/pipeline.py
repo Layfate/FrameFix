@@ -90,6 +90,8 @@ def render(
     if recipe.upscale:
         assert upscaler is not None
         limits.check_output(image.shape[1] * 2, image.shape[0] * 2, image.shape[0] * image.shape[1])
-        image = upscaler.upscale(image, token)
+        image = upscaler.upscale(
+            image, token, lambda percent, label: stage(65 + round(percent * 0.35), label)
+        )
     stage(100, "Ready")
     return image

@@ -38,19 +38,28 @@ from framefix.domain import (
     History,
     ImageDocument,
     Quad,
+    Region,
     turn_crop,
 )
 from framefix.imaging.detection import analyze
 from framefix.imaging.exporter import ExportOptions, export_image
-from framefix.imaging.geometry import fit_preview, resolved_ratio, suggest_crop
+from framefix.imaging.geometry import (
+    fit_preview,
+    output_dimensions,
+    resolved_ratio,
+    suggest_crop,
+)
 from framefix.imaging.loader import load_image
 from framefix.imaging.pipeline import render
-from framefix.inference.onnx import OnnxUpscaler
+from framefix.inference.onnx import SECONDS_PER_TILE, OnnxUpscaler, duration, tile_count
 from framefix.inference.registry import MODEL, install_model
 from framefix.services.jobs import JobEvent, JobManager
 from framefix.ui.canvas import DEFAULT_CORNERS, ImageCanvas
 from framefix.ui.controls import Controls
 from framefix.ui.export_dialog import ExportDialog
+
+SAMPLE_SIDE = 128  # one AI tile, a few seconds of work
+DETAIL_MARGIN = 128  # rendered around the visible part so short pans stay sharp
 
 
 class MainWindow(QMainWindow):
@@ -69,6 +78,7 @@ class MainWindow(QMainWindow):
         self._lock_operation: str | None = None
         self._closing = False
         self._analysis_wanted = False
+        self._detail_wanted = False
         self._saved_path: Path | None = None
         self.model_directory = (
             model_directory
@@ -143,8 +153,8 @@ class MainWindow(QMainWindow):
         fit = QPushButton("Fit")
         fit.clicked.connect(self.canvas.fit)
         canvas_tools.addWidget(fit)
-        actual = QPushButton("100% preview")
-        actual.setToolTip("One display pixel per preview pixel. Preview longest edge is 1400 px.")
+        actual = QPushButton("100%")
+        actual.setToolTip("Show the real full-size pixels, exactly as they will be exported.")
         actual.clicked.connect(self.canvas.actual_size)
         canvas_tools.addWidget(actual)
         self.zoom_label = QLabel("—")
@@ -181,6 +191,10 @@ class MainWindow(QMainWindow):
         self.preview_timer.setSingleShot(True)
         self.preview_timer.setInterval(180)
         self.preview_timer.timeout.connect(self._flush_controls)
+        self.detail_timer = QTimer(self)
+        self.detail_timer.setSingleShot(True)
+        self.detail_timer.setInterval(120)
+        self.detail_timer.timeout.connect(self._want_detail)
         self.poll_timer = QTimer(self)
         self.poll_timer.setInterval(20)
         self.poll_timer.timeout.connect(self._poll)
@@ -188,6 +202,7 @@ class MainWindow(QMainWindow):
 
         self.canvas.file_dropped.connect(lambda path: self.open_path(Path(path)))
         self.canvas.zoom_changed.connect(lambda value: self.zoom_label.setText(f"{value:.0%}"))
+        self.canvas.view_changed.connect(self.detail_timer.start)
         self.canvas.compare_held.connect(
             lambda held: self.canvas.compare(held or self.compare_button.isChecked())
         )
@@ -208,6 +223,7 @@ class MainWindow(QMainWindow):
         self.controls.preset_requested.connect(self._preset)
         self.controls.download_requested.connect(self.download_model)
         self.controls.import_requested.connect(self.import_model)
+        self.controls.sample_requested.connect(self.try_upscale)
         self._model_status()
         self._sync_actions()
 
@@ -294,6 +310,34 @@ class MainWindow(QMainWindow):
         if self._analysis_wanted:
             document, intent = self.document, self.controls.intent.currentData()
             self.jobs.submit("analysis", lambda token, _: analyze(document, intent, token=token))
+        elif self._detail_wanted and not self.preview_timer.isActive():
+            self._detail_wanted = False
+            self._submit_detail(self.document)
+
+    def _want_detail(self) -> None:
+        self._detail_wanted = True
+
+    def _submit_detail(self, document: ImageDocument) -> None:
+        """Replace the visible part of a zoomed-in preview with full-size pixels."""
+        visible = self.canvas.visible_region()
+        if visible is None or self.canvas.has_detail(visible):
+            return
+        source = self.canvas.source_visible
+        recipe = EditRecipe() if source else replace(self.recipe, upscale=False)
+        if self.canvas.mode == "crop":
+            recipe = replace(recipe, crop=None)
+        width, height = output_dimensions(document.width, document.height, recipe, document.lens_mm)
+        region = (
+            max(0, visible[0] - DETAIL_MARGIN),
+            max(0, visible[1] - DETAIL_MARGIN),
+            min(width, visible[2] + DETAIL_MARGIN),
+            min(height, visible[3] + DETAIL_MARGIN),
+        )
+
+        def work(token: CancellationToken, _: Any) -> Any:
+            return render(document, recipe, region=region, token=token), region, source
+
+        self.jobs.submit("detail", work)
 
     def _flush_controls(self) -> None:
         self.preview_timer.stop()
@@ -315,12 +359,13 @@ class MainWindow(QMainWindow):
             return
         document, recipe = self.document, self.recipe
         self.controls.shape_label.setText(self._shape_note())
+        self.controls.upscale_label.setText(self._upscale_note())
 
         def work(token: CancellationToken, progress: Any) -> Any:
-            upscaler = self._get_upscaler() if recipe.upscale else None
-            return render(
-                document, recipe, max_edge=1400, token=token, progress=progress, upscaler=upscaler
-            )
+            # AI is far too slow for every edit; it runs for a sample or an export.
+            fast = replace(recipe, upscale=False)
+            image = render(document, fast, max_edge=1400, token=token, progress=progress)
+            return image, output_dimensions(document.width, document.height, fast, document.lens_mm)
 
         self.jobs.submit("preview", work)
         self._sync_actions()
@@ -334,6 +379,51 @@ class MainWindow(QMainWindow):
         if assumed:
             return shape + "This is an estimate; choose the real shape if you know it."
         return shape + "Pages keep their real shape instead of looking stretched."
+
+    def _upscale_note(self) -> str:
+        if self.document is None:
+            return "Open an image to see how long AI 2× would take."
+        width, height = output_dimensions(
+            self.document.width, self.document.height, self.recipe, self.document.lens_mm
+        )
+        if width * height > MODEL.max_input_pixels or max(width, height) > MODEL.max_side:
+            return (
+                f"{width:,} × {height:,} is too large for AI 2×. Crop to "
+                f"{MODEL.max_input_pixels / 1e6:g} megapixels or less."
+            )
+        speed = self._upscaler.seconds_per_tile if self._upscaler else SECONDS_PER_TILE
+        needed = duration(tile_count(width, height) * speed)
+        return f"{width * 2:,} × {height * 2:,} result. Exporting takes {needed}."
+
+    def try_upscale(self) -> None:
+        """Run AI on one small square so its effect can be judged before a long export."""
+        if not self.document or self._lock_operation or self.canvas.mode != "view":
+            return
+        self._flush_controls()
+        self.compare_button.setChecked(False)
+        document, recipe = self.document, replace(self.recipe, upscale=True)
+        width, height = output_dimensions(document.width, document.height, recipe, document.lens_mm)
+        center = self.canvas.center_pixel()
+        left = min(max(0, center[0] - SAMPLE_SIDE // 2), max(0, width - SAMPLE_SIDE))
+        top = min(max(0, center[1] - SAMPLE_SIDE // 2), max(0, height - SAMPLE_SIDE))
+        region: Region = (
+            left,
+            top,
+            min(width, left + SAMPLE_SIDE),
+            min(height, top + SAMPLE_SIDE),
+        )
+
+        def work(token: CancellationToken, progress: Any) -> Any:
+            upscaler = self._get_upscaler()
+            preview = render(document, replace(recipe, upscale=False), max_edge=1400, token=token)
+            sample = render(
+                document, recipe, region=region, token=token, progress=progress, upscaler=upscaler
+            )
+            return preview, (width, height), sample, region
+
+        self.jobs.submit("sample", work)
+        self.status_label.setText("Trying AI 2× on a small square…")
+        self._sync_actions()
 
     def _get_upscaler(self) -> OnnxUpscaler:
         if self._upscaler is None:
@@ -461,7 +551,8 @@ class MainWindow(QMainWindow):
             image = render(document, recipe, max_edge=1400, token=token, progress=progress)
             crop = suggest_crop(image) if name == "crop-proposal" else None
             token.check()
-            return image, crop
+            size = output_dimensions(document.width, document.height, recipe, document.lens_mm)
+            return image, crop, size
 
         self.jobs.submit(name, work)
         self._sync_actions()
@@ -617,8 +708,10 @@ class MainWindow(QMainWindow):
             self.controls.sync(self.recipe)
             self.canvas.clear_overlay()
             self.compare_button.setChecked(False)
-            self.canvas.set_original(preview)
-            self.canvas.set_result(preview)
+            self.canvas.set_original(preview, self.document.width)
+            self.canvas.set_result(preview, self.document.width)
+            self.controls.shape_label.setText(self._shape_note())
+            self.controls.upscale_label.setText(self._upscale_note())
             self.done_button.hide()
             self._lock_operation = None
             self.setWindowTitle(f"{self.document.path.name} · FrameFix")
@@ -628,14 +721,28 @@ class MainWindow(QMainWindow):
             self.notice.setText(" ".join(self.document.warnings) or self.suggestion.diagnostics)
             self.status_label.setText("Ready · source preserved")
         elif event.name == "preview":
-            image = event.value
-            self.canvas.set_result(image, keep_mode=self.canvas.mode == "perspective")
-            self.status_label.setText(f"Preview ready · {image.shape[1]:,} × {image.shape[0]:,}")
+            image, size = event.value
+            self.canvas.set_result(image, size[0], keep_mode=self.canvas.mode == "perspective")
+            self.status_label.setText(f"Preview ready · result is {size[0]:,} × {size[1]:,}")
+        elif event.name == "detail":
+            image, region, source = event.value
+            if source == self.canvas.source_visible:
+                self.canvas.show_detail(image, region)
+        elif event.name == "sample":
+            preview, size, image, region = event.value
+            self.canvas.set_result(preview, size[0])
+            self.canvas.show_sample(image, region)
+            self.controls.upscale_label.setText(self._upscale_note())
+            self.status_label.setText("AI sample ready · nothing was exported")
+            self.notice.setText(
+                "The square in the middle shows AI 2×; around it is the normal result. "
+                "Any edit removes the sample."
+            )
         elif event.name == "analysis":
             self._finish_analysis(event.value)
         elif event.name in {"crop", "crop-proposal"}:
-            image, proposal = event.value
-            self.canvas.set_result(image)
+            image, proposal, size = event.value
+            self.canvas.set_result(image, size[0])
             self.canvas.begin_crop()
             self.done_button.show()
             self.notice.setText(
@@ -668,7 +775,7 @@ class MainWindow(QMainWindow):
             self._lock_operation = None
             self._model_status()
             self.notice.setText(
-                "Verified model installed. AI 2× is opt-in; enable it for a small image or crop."
+                "Verified model installed. AI 2× is opt-in; try a sample before a long export."
             )
 
     def _show_error(self, error: Exception | None) -> None:
@@ -697,8 +804,9 @@ class MainWindow(QMainWindow):
         self.open_button.setEnabled(
             self._lock_operation not in {"export", "model"} and not self._closing
         )
-        self.progress.setVisible(self.jobs.busy)
-        self.cancel_button.setVisible(self.jobs.busy and not self._closing)
+        working = self.jobs.busy and self.jobs.current != "detail"
+        self.progress.setVisible(working)
+        self.cancel_button.setVisible(working and not self._closing)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.preview_timer.stop()

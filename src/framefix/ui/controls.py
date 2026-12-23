@@ -49,6 +49,7 @@ class Controls(QWidget):
     clear_crop_requested = Signal()
     download_requested = Signal()
     import_requested = Signal()
+    sample_requested = Signal()
     preset_requested = Signal(str)
 
     def __init__(self) -> None:
@@ -167,12 +168,17 @@ class Controls(QWidget):
         self.upscale = QCheckBox("AI 2× · CPU")
         self.upscale.toggled.connect(self.changed)
         box.addWidget(self.upscale)
+        self.upscale_label = note("")
+        box.addWidget(self.upscale_label)
+        self.sample_button = QPushButton("Try AI on the middle of this view")
+        self.sample_button.clicked.connect(self.sample_requested)
+        box.addWidget(self.sample_button)
         self.model_label = note("Optional verified model · not installed")
         box.addWidget(self.model_label)
         box.addWidget(
             note(
-                "Initial AI limit: 65,536 input pixels, max 512 per side. "
-                "Larger images require a crop. AI can change fine detail."
+                "AI runs on the processor when you export, so large images take a long "
+                "time. It can change fine detail; try a sample first."
             )
         )
         self.download_button = QPushButton("Download approved model…")
@@ -231,6 +237,7 @@ class Controls(QWidget):
         self.denoise.setEnabled(not recipe.pixel_art)
         self.sharpen.setEnabled(not recipe.pixel_art)
         self.upscale.setEnabled(not recipe.pixel_art)
+        self.sample_button.setEnabled(not recipe.pixel_art)
         self.crop_label.setText(
             "Crop applied · draw again to replace"
             if recipe.crop

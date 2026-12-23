@@ -1,11 +1,14 @@
 from dataclasses import replace
 
+import numpy as np
 import pytest
 from PIL import Image
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage
 
 from framefix.domain import EditRecipe
 from framefix.imaging.exporter import ExportOptions
+from framefix.imaging.pipeline import render
 from framefix.ui.main_window import MainWindow
 
 
@@ -247,3 +250,94 @@ def test_page_shape_control_round_trips_through_undo(window, qtbot, tmp_path):
     assert window.controls.shape.currentText() == "Custom"
     window.controls.clear_corners_requested.emit()
     assert window.recipe.page_ratio is None
+
+
+def open_large(window, qtbot, tmp_path):
+    rng = np.random.default_rng(6)
+    path = tmp_path / "large.png"
+    Image.fromarray(rng.integers(0, 256, (1500, 2800, 3), np.uint8)).save(path)
+    window.open_path(path)
+    qtbot.waitUntil(lambda: window.document is not None and not window.jobs.busy, timeout=10000)
+
+
+def grab(window):
+    window.canvas.viewport().repaint()
+    picture = window.canvas.viewport().grab().toImage()
+    picture = picture.convertToFormat(QImage.Format.Format_RGBA8888)
+    data = np.frombuffer(picture.constBits(), np.uint8)
+    return data.reshape(picture.height(), picture.bytesPerLine() // 4, 4)[:, :, :3].copy()
+
+
+def test_full_size_view_shows_the_exported_pixels(window, qtbot, tmp_path):
+    open_large(window, qtbot, tmp_path)
+    window.controls.sharpen.setValue(50)
+    qtbot.waitUntil(lambda: window.history.can_undo and not window.jobs.busy, timeout=10000)
+    assert window.canvas.visible_region() is None  # the fitted preview is sharp enough
+    window.canvas.actual_size()
+    assert window.zoom_label.text() == "100%"
+    qtbot.waitUntil(lambda: window.canvas._detail is not None, timeout=10000)
+    shown = grab(window)
+    full = render(window.document, window.recipe)[:, :, :3]
+    # Find where the middle of the screen sits in the export, then compare exactly.
+    x, y = window.canvas.center_pixel()
+    row, column = shown.shape[0] // 2, shown.shape[1] // 2
+    patch = shown[row : row + 60, column : column + 60].astype(int)
+    errors = [
+        np.abs(full[y + dy : y + dy + 60, x + dx : x + dx + 60] - patch).mean()
+        for dy in range(-3, 4)
+        for dx in range(-3, 4)
+    ]
+    assert min(errors) < 1
+
+
+def test_comparing_at_full_size_keeps_the_spot(window, qtbot, tmp_path):
+    open_large(window, qtbot, tmp_path)
+    window.canvas.actual_size()
+    qtbot.waitUntil(lambda: window.canvas._detail is not None, timeout=10000)
+    before = window.canvas.center_pixel()
+    window.compare_button.setChecked(True)
+    assert window.canvas._detail is None  # never the edited pixels over the original
+    qtbot.waitUntil(lambda: window.canvas._detail is not None, timeout=10000)
+    assert window.zoom_label.text() == "100%"
+    assert window.canvas.center_pixel() == before
+
+
+class FakeUpscaler:
+    seconds_per_tile = 2.0
+
+    def __init__(self):
+        self.calls = []
+
+    def validate_size(self, width, height):
+        pass
+
+    def upscale(self, image, token, progress=None):
+        self.calls.append(image.shape[:2])
+        return image.repeat(2, axis=0).repeat(2, axis=1)
+
+
+def test_ai_runs_only_for_a_sample_or_an_export(window, qtbot, tmp_path):
+    open_large(window, qtbot, tmp_path)
+    fake = window._upscaler = FakeUpscaler()
+    window.controls.upscale.setChecked(True)
+    window.controls.sharpen.setValue(20)
+    qtbot.waitUntil(lambda: window.history.can_undo and not window.jobs.busy, timeout=10000)
+    assert fake.calls == []
+    assert "5,600 × 3,000" in window.controls.upscale_label.text()
+    window.controls.sample_button.click()
+    qtbot.waitUntil(lambda: window.canvas._sample is not None, timeout=10000)
+    assert fake.calls == [(128, 128)]
+    window.controls.sharpen.setValue(30)
+    qtbot.waitUntil(lambda: window.canvas._sample is None, timeout=10000)
+    window.set_recipe(replace(window.recipe, crop=(0, 0, 0.1, 0.1)))
+    window.start_export(ExportOptions(tmp_path / "ai.png"))
+    qtbot.waitUntil(lambda: window._saved_path is not None, timeout=10000)
+    assert Image.open(tmp_path / "ai.png").size == (560, 300)
+
+
+def test_too_large_ai_export_is_explained_before_it_starts(window, qtbot, tmp_path):
+    path = tmp_path / "huge.png"
+    Image.new("RGB", (3200, 2400)).save(path)
+    window.open_path(path)
+    qtbot.waitUntil(lambda: window.document is not None and not window.jobs.busy, timeout=10000)
+    assert "too large for AI" in window.controls.upscale_label.text()

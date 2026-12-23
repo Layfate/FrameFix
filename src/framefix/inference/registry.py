@@ -22,8 +22,10 @@ class ModelSpec:
     size_bytes: int
     url: str
     license: str
-    max_input_pixels: int = 65_536
-    max_side: int = 512
+    max_input_pixels: int = 6_000_000  # the 2x result must fit the render budget
+    max_side: int = 10_000
+    tile: int = 128
+    overlap: int = 8  # context at each seam; measured differences are invisible
     pad_multiple: int = 8
     input_name: str = "pixel_values"
     output_name: str = "reconstruction"

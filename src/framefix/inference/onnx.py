@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import time
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +11,39 @@ import cv2
 import numpy as np
 
 from framefix.domain import CancellationToken, ImageError, Pixels
+from framefix.imaging.pipeline import Progress
 from framefix.inference.registry import MODEL, ModelSpec, verify_model
+
+SECONDS_PER_TILE = 6.5  # Ryzen 7 5700X; replaced by this PC's own speed after the first tile
+
+
+def tile_spans(size: int, tile: int, overlap: int) -> list[tuple[int, int, int, int]]:
+    """Cover one axis with overlapping tiles: (start, end, first kept, last kept + 1)."""
+    if size <= tile:
+        return [(0, size, 0, size)]
+    count = math.ceil((size - tile) / (tile - 2 * overlap)) + 1
+    starts = [round(i * (size - tile) / (count - 1)) for i in range(count)]
+    # Neighbors meet in the middle of their overlap, where both have context.
+    seams = [(a + tile + b) // 2 for a, b in zip(starts, starts[1:], strict=False)]
+    return [
+        (start, start + tile, low, high)
+        for start, low, high in zip(starts, [0, *seams], [*seams, size], strict=True)
+    ]
+
+
+def tile_count(width: int, height: int, spec: ModelSpec = MODEL) -> int:
+    return len(tile_spans(width, spec.tile, spec.overlap)) * len(
+        tile_spans(height, spec.tile, spec.overlap)
+    )
+
+
+def duration(seconds: float) -> str:
+    if seconds < 60:
+        return f"about {max(5, 5 * math.ceil(seconds / 5))} s"
+    minutes = round(seconds / 60)
+    if minutes < 90:
+        return f"about {minutes} min"
+    return f"about {seconds / 3600:.1f} hours"
 
 
 class OnnxUpscaler:
@@ -21,6 +55,7 @@ class OnnxUpscaler:
         self.path = path
         self.spec = spec
         self._session: Any = None
+        self.seconds_per_tile = SECONDS_PER_TILE
 
     @property
     def providers(self) -> list[str]:
@@ -35,7 +70,7 @@ class OnnxUpscaler:
                     "Install the optional AI runtime: pip install 'framefix[ai]'."
                 ) from error
             options = ort.SessionOptions()
-            options.intra_op_num_threads = 2
+            options.intra_op_num_threads = 4  # more adds little speed and slows the rest of the PC
             options.inter_op_num_threads = 1
             options.enable_cpu_mem_arena = False
             options.log_severity_level = 3
@@ -75,16 +110,44 @@ class OnnxUpscaler:
     def validate_size(self, width: int, height: int) -> None:
         if height * width > self.spec.max_input_pixels or max(height, width) > self.spec.max_side:
             raise ImageError(
-                f"AI input limit is {self.spec.max_input_pixels:,} pixels and "
-                f"{self.spec.max_side} per side. Crop the image or turn AI off."
+                f"AI 2× input limit is {self.spec.max_input_pixels / 1e6:g} megapixels and "
+                f"{self.spec.max_side:,} pixels per side. Crop the image or turn AI off."
             )
 
-    def upscale(self, image: Pixels, token: CancellationToken) -> Pixels:
+    def upscale(
+        self, image: Pixels, token: CancellationToken, progress: Progress | None = None
+    ) -> Pixels:
+        """Double an image tile by tile, checking for cancellation between tiles."""
         token.check()
         height, width = image.shape[:2]
         self.validate_size(width, height)
+        self._load()
+        output = np.empty((height * 2, width * 2, 4), np.uint8)
+        rows = tile_spans(height, self.spec.tile, self.spec.overlap)
+        columns = tile_spans(width, self.spec.tile, self.spec.overlap)
+        total, done = len(rows) * len(columns), 0
+        for top, bottom, keep_top, keep_bottom in rows:
+            for left, right, keep_left, keep_right in columns:
+                token.check()
+                if progress:
+                    label = f"AI 2× · tile {done + 1:,} of {total:,}"
+                    if done:
+                        label += f" · {duration((total - done) * self.seconds_per_tile)} left"
+                    progress(round(100 * done / total), label)
+                started = time.perf_counter()
+                tile = self._run(image[top:bottom, left:right], token)
+                elapsed = time.perf_counter() - started
+                self.seconds_per_tile = (self.seconds_per_tile * done + elapsed) / (done + 1)
+                output[keep_top * 2 : keep_bottom * 2, keep_left * 2 : keep_right * 2] = tile[
+                    (keep_top - top) * 2 : (keep_bottom - top) * 2,
+                    (keep_left - left) * 2 : (keep_right - left) * 2,
+                ]
+                done += 1
+        return output
+
+    def _run(self, image: Pixels, token: CancellationToken) -> Pixels:
+        height, width = image.shape[:2]
         session = self._load()
-        token.check()
         alpha = image[:, :, 3:4].astype(np.float32) / 255
         # White matte avoids feeding arbitrary hidden RGB into the network. Undo the
         # matte against the separately resized alpha after inference.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -188,7 +189,12 @@ class GeometrySuggestion:
 class Upscaler(Protocol):
     def validate_size(self, width: int, height: int) -> None: ...
 
-    def upscale(self, image: Pixels, token: CancellationToken) -> Pixels: ...
+    def upscale(
+        self,
+        image: Pixels,
+        token: CancellationToken,
+        progress: Callable[[int, str], None] | None = None,
+    ) -> Pixels: ...
 
 
 class History:

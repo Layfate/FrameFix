@@ -48,6 +48,12 @@ class JobManager:
         return self._active is not None or self._pending is not None
 
     @property
+    def current(self) -> str | None:
+        """Name of the job the user is waiting for."""
+        job = self._pending or (self._active[0] if self._active else None)
+        return job.name if job else None
+
+    @property
     def pending_count(self) -> int:
         return int(self._pending is not None)
 
