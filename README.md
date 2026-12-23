@@ -32,7 +32,7 @@ and export a new file. Your source stays intact, and processing stays on your de
 
 ## Download
 
-**[Download FrameFix v0.1.0 for Windows x64](https://github.com/Layfate/FrameFix/releases/download/v0.1.0/FrameFix-v0.1.0-Windows-x64.zip)**
+**[Download FrameFix v0.2.0 for Windows x64](https://github.com/Layfate/FrameFix/releases/download/v0.2.0/FrameFix-v0.2.0-Windows-x64.zip)**
 
 1. Download and extract the complete ZIP.
 2. Open the extracted `FrameFix` folder.
@@ -47,7 +47,7 @@ together. The portable executable is unsigned.
 | Windows 10 x64 | Not yet validated |
 | Linux / macOS | No packaged release or validation yet |
 
-See the [release notes](https://github.com/Layfate/FrameFix/releases/tag/v0.1.0)
+See the [release notes](https://github.com/Layfate/FrameFix/releases/tag/v0.2.0)
 for version-specific details and limitations.
 
 ## Features

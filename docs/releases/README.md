@@ -1,6 +1,6 @@
 # Releases
 
-`v0.1.0` is the first regular Windows x64 release and is marked Latest on GitHub.
+`v0.2.0` is the current Windows x64 release and is marked Latest on GitHub.
 Its supported scope and known limitations are listed in the release notes;
 no Linux/macOS build is supplied.
 
@@ -9,7 +9,7 @@ Qt Base, Qt SVG and PySide/Shiboken source archives under `artifacts/release/`,
 record origins/size/SHA-256 in `THIRD_PARTY_SOURCES.json`, then run:
 
 ```powershell
-.venv\Scripts\python scripts/package_release.py --build-directory dist/release-build/FrameFix --output-directory artifacts/release --tag v0.1.0
+.venv\Scripts\python scripts/package_release.py --build-directory dist/release-build/FrameFix --output-directory artifacts/release --tag v0.2.0
 ```
 
 The script verifies the source archives, omits unused video/Qt OpenSSL components,
