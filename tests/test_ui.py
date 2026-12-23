@@ -224,3 +224,26 @@ def test_quarter_turn_keeps_the_same_cropped_content(window, qtbot, tmp_path):
         result = render(window.document, window.recipe)
         assert result.shape[:2] == size
         assert (result[:, :, :3] == (0, 0, 255)).all()
+
+
+def test_page_shape_control_round_trips_through_undo(window, qtbot, tmp_path):
+    open_sample(window, qtbot, tmp_path)
+    assert not window.controls.shape.isEnabled()
+    corners = ((0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9))
+    window.set_recipe(replace(window.recipe, corners=corners))
+    assert window.controls.shape.isEnabled()
+    window.controls.shape.setCurrentText("A4")
+    assert window.recipe.page_ratio == pytest.approx(2**0.5)
+    window.controls.shape.setCurrentText("Custom")
+    window.controls.shape_ratio.setValue(2)
+    qtbot.waitUntil(lambda: window.history.current == window.recipe, timeout=5000)
+    assert window.recipe.page_ratio == 2
+    assert (
+        "0.5" in window.controls.shape_label.text() or "2.0" in window.controls.shape_label.text()
+    )
+    window.undo()
+    assert window.controls.shape.currentText() != "Custom"
+    window.redo()
+    assert window.controls.shape.currentText() == "Custom"
+    window.controls.clear_corners_requested.emit()
+    assert window.recipe.page_ratio is None

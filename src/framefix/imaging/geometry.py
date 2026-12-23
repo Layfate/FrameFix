@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image
 
 from framefix.domain import DEFAULT_LIMITS, Crop, EditRecipe, ImageError, Limits, Pixels
+from framefix.imaging.proportions import page_ratio
 
 
 def resize(image: Pixels, width: int, height: int, *, nearest: bool = False) -> Pixels:
@@ -27,7 +28,20 @@ def fit_preview(image: Pixels, max_edge: int, *, nearest: bool = False) -> Pixel
     )
 
 
-def transform_matrix(width: int, height: int, recipe: EditRecipe) -> tuple[np.ndarray, int, int]:
+def resolved_ratio(
+    width: int, height: int, recipe: EditRecipe, lens_mm: float | None = None
+) -> tuple[float, bool]:
+    """Width / height of the corrected page, and whether it assumes a typical lens."""
+    corners = np.array(recipe.corners, np.float64) * [width - 1, height - 1]
+    ratio, assumed = page_ratio(corners, width, height, lens_mm)
+    if recipe.page_ratio is None:
+        return ratio, assumed
+    return (recipe.page_ratio if ratio >= 1 else 1 / recipe.page_ratio), False
+
+
+def transform_matrix(
+    width: int, height: int, recipe: EditRecipe, lens_mm: float | None = None
+) -> tuple[np.ndarray, int, int]:
     matrix = np.eye(3, dtype=np.float64)
     output_width, output_height = width, height
     if recipe.corners is not None:
@@ -35,8 +49,13 @@ def transform_matrix(width: int, height: int, recipe: EditRecipe) -> tuple[np.nd
             raise ImageError("Perspective requires an image at least 2 pixels wide and high.")
         points = np.array(recipe.corners, np.float32) * [width - 1, height - 1]
         tl, tr, br, bl = points
-        output_width = max(2, round(max(np.linalg.norm(tr - tl), np.linalg.norm(br - bl))) + 1)
-        output_height = max(2, round(max(np.linalg.norm(bl - tl), np.linalg.norm(br - tr))) + 1)
+        across = float(max(np.linalg.norm(tr - tl), np.linalg.norm(br - bl)))
+        down = float(max(np.linalg.norm(bl - tl), np.linalg.norm(br - tr)))
+        # Give the page its real shape by enlarging the foreshortened side, never by
+        # discarding detail from the other one.
+        ratio, _ = resolved_ratio(width, height, recipe, lens_mm)
+        across, down = max(across, down * ratio), max(down, across / ratio)
+        output_width, output_height = max(2, round(across) + 1), max(2, round(down) + 1)
         target = np.array(
             [
                 [0, 0],
@@ -82,17 +101,25 @@ def crop_bounds(width: int, height: int, crop: Crop) -> tuple[int, int, int, int
     return left, top, right, bottom
 
 
-def output_dimensions(width: int, height: int, recipe: EditRecipe) -> tuple[int, int]:
-    _, width, height = transform_matrix(width, height, recipe)
+def output_dimensions(
+    width: int, height: int, recipe: EditRecipe, lens_mm: float | None = None
+) -> tuple[int, int]:
+    _, width, height = transform_matrix(width, height, recipe, lens_mm)
     if recipe.crop is not None:
         left, top, right, bottom = crop_bounds(width, height, recipe.crop)
         width, height = right - left, bottom - top
     return width, height
 
 
-def geometry(image: Pixels, recipe: EditRecipe, *, limits: Limits = DEFAULT_LIMITS) -> Pixels:
+def geometry(
+    image: Pixels,
+    recipe: EditRecipe,
+    *,
+    lens_mm: float | None = None,
+    limits: Limits = DEFAULT_LIMITS,
+) -> Pixels:
     height, width = image.shape[:2]
-    matrix, output_width, output_height = transform_matrix(width, height, recipe)
+    matrix, output_width, output_height = transform_matrix(width, height, recipe, lens_mm)
     needs_warp = not np.allclose(matrix, np.eye(3), atol=1e-9)
     limits.check_output(output_width, output_height, width * height, warp=needs_warp)
     if needs_warp:

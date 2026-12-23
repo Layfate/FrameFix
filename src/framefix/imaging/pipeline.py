@@ -43,7 +43,9 @@ def render(
             raise ImageError(
                 "AI 2× requires the optional runtime and verified model. Install them first."
             )
-        full_width, full_height = output_dimensions(document.width, document.height, recipe)
+        full_width, full_height = output_dimensions(
+            document.width, document.height, recipe, document.lens_mm
+        )
         upscaler.validate_size(full_width, full_height)
     image = document.rgba
     if max_edge is not None:
@@ -51,7 +53,7 @@ def render(
             raise ImageError("Preview size must be positive.")
         image = fit_preview(image, max_edge, nearest=recipe.pixel_art)
     stage(20, "Correcting geometry")
-    image = geometry(image, recipe, limits=limits)
+    image = geometry(image, recipe, lens_mm=document.lens_mm, limits=limits)
     stage(45, "Cleaning up")
     image = cleanup(image, recipe.denoise_strength, recipe.sharpen_strength, token)
     stage(65, "Upscaling" if recipe.upscale else "Finishing")

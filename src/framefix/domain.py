@@ -18,6 +18,7 @@ Crop = tuple[float, float, float, float]
 
 # A page corner can lie slightly outside the photo. This is a fraction of its side.
 CORNER_MARGIN = 0.25
+MAX_PAGE_RATIO = 10.0
 
 
 class FrameFixError(Exception):
@@ -109,6 +110,7 @@ def turn_crop(crop: Crop, degrees: float) -> Crop | None:
 class EditRecipe:
     rotation_degrees: float = 0.0
     corners: Quad | None = None
+    page_ratio: float | None = None  # long side / short side; None works it out
     crop: Crop | None = None
     denoise_strength: float = 0.0
     sharpen_strength: float = 0.0
@@ -123,6 +125,8 @@ class EditRecipe:
                 raise ValidationError("Cleanup strengths must be between 0 and 1.")
         if self.corners is not None:
             validate_quad(self.corners)
+        if self.page_ratio is not None and not 1 <= self.page_ratio <= MAX_PAGE_RATIO:
+            raise ValidationError("Page shape must be between 1 and 10 (long side / short side).")
         if self.crop is not None:
             if len(self.crop) != 4 or any(not math.isfinite(v) for v in self.crop):
                 raise ValidationError("Crop must contain four finite values.")
@@ -143,6 +147,7 @@ class ImageDocument:
     icc_profile: bytes = field(default=b"", repr=False)
     warnings: tuple[str, ...] = ()
     source_format: str = ""
+    lens_mm: float | None = None  # 35 mm equivalent focal length from the photo
 
     @property
     def width(self) -> int:

@@ -8,7 +8,7 @@ import warnings
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
+from PIL import ExifTags, Image, ImageCms, ImageOps, UnidentifiedImageError
 
 from framefix.domain import DEFAULT_LIMITS, CancellationToken, ImageDocument, ImageError, Limits
 
@@ -26,6 +26,24 @@ def _profile_input(image: Image.Image, space: str) -> Image.Image | None:
     if space == "GRAY":
         return image.convert("L") if image.mode in {"1", "L", "LA"} else None
     return image if image.mode == {"CMYK": "CMYK", "Lab": "LAB"}.get(space) else None
+
+
+def _lens_mm(raw: Image.Image) -> float | None:
+    """35 mm equivalent focal length, unless the photo was cropped after it was taken."""
+    try:
+        details = raw.getexif().get_ifd(ExifTags.IFD.Exif)
+        lens = float(details.get(ExifTags.Base.FocalLengthIn35mmFilm, 0))
+        recorded = [
+            float(details.get(tag, 0))
+            for tag in (ExifTags.Base.ExifImageWidth, ExifTags.Base.ExifImageHeight)
+        ]
+    except (TypeError, ValueError, ZeroDivisionError, OSError, SyntaxError):
+        return None
+    if min(recorded) > 0:
+        shape = max(raw.size) / min(raw.size)
+        if abs(max(recorded) / min(recorded) / shape - 1) > 0.02:
+            return None
+    return lens if 8 <= lens <= 400 else None
 
 
 def load_image(
@@ -56,6 +74,7 @@ def load_image(
                     notes.append("Only the first frame/page is loaded.")
                 raw.seek(0)
                 profile = raw.info.get("icc_profile")
+                lens_mm = _lens_mm(raw)
                 image = ImageOps.exif_transpose(raw)
                 token.check()
                 if image.mode.startswith("I") or image.mode == "F":
@@ -102,6 +121,7 @@ def load_image(
             srgb_profile(),
             tuple(notes),
             source_format,
+            lens_mm,
         )
     except ImageError:
         raise

@@ -42,7 +42,7 @@ from framefix.domain import (
 )
 from framefix.imaging.detection import analyze
 from framefix.imaging.exporter import ExportOptions, export_image
-from framefix.imaging.geometry import fit_preview, suggest_crop
+from framefix.imaging.geometry import fit_preview, resolved_ratio, suggest_crop
 from framefix.imaging.loader import load_image
 from framefix.imaging.pipeline import render
 from framefix.inference.onnx import OnnxUpscaler
@@ -198,7 +198,7 @@ class MainWindow(QMainWindow):
         self.controls.corners_requested.connect(self.begin_perspective)
         self.controls.numeric_corners_requested.connect(self.numeric_corners)
         self.controls.clear_corners_requested.connect(
-            lambda: self.set_recipe(replace(self.recipe, corners=None, crop=None))
+            lambda: self.set_recipe(replace(self.recipe, corners=None, page_ratio=None, crop=None))
         )
         self.controls.crop_requested.connect(self.begin_crop)
         self.controls.clear_crop_requested.connect(
@@ -260,11 +260,15 @@ class MainWindow(QMainWindow):
             if crop is not None:
                 # A crop belongs to one rotated canvas; only quarter turns map exactly.
                 crop = turn_crop(crop, self.controls.angle.value() - self.recipe.rotation_degrees)
+                ratio_changed = self.controls.page_ratio() != self.recipe.page_ratio
+                if ratio_changed and self.recipe.rotation_degrees % 90:
+                    crop = None
                 if crop is None:
-                    self.notice.setText("Rotation changed, so the crop was cleared. Crop again.")
+                    self.notice.setText("The canvas changed, so the crop was cleared. Crop again.")
             self._recipe = replace(
                 self.recipe,
                 rotation_degrees=self.controls.angle.value(),
+                page_ratio=self.controls.page_ratio(),
                 crop=crop,
                 denoise_strength=0 if pixel_art else self.controls.denoise.value() / 100,
                 sharpen_strength=0 if pixel_art else self.controls.sharpen.value() / 100,
@@ -310,6 +314,7 @@ class MainWindow(QMainWindow):
         if not self.document or self._lock_operation or self._closing:
             return
         document, recipe = self.document, self.recipe
+        self.controls.shape_label.setText(self._shape_note())
 
         def work(token: CancellationToken, progress: Any) -> Any:
             upscaler = self._get_upscaler() if recipe.upscale else None
@@ -319,6 +324,16 @@ class MainWindow(QMainWindow):
 
         self.jobs.submit("preview", work)
         self._sync_actions()
+
+    def _shape_note(self) -> str:
+        if self.document is None or self.recipe.corners is None:
+            return "Page shape applies after a perspective correction."
+        size = self.document.width, self.document.height
+        ratio, assumed = resolved_ratio(*size, self.recipe, self.document.lens_mm)
+        shape = f"Width ÷ height: {ratio:.3f}. "
+        if assumed:
+            return shape + "This is an estimate; choose the real shape if you know it."
+        return shape + "Pages keep their real shape instead of looking stretched."
 
     def _get_upscaler(self) -> OnnxUpscaler:
         if self._upscaler is None:

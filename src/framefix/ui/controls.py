@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -17,7 +19,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from framefix.domain import EditRecipe
+from framefix.domain import MAX_PAGE_RATIO, EditRecipe
+
+CUSTOM_SHAPE = -1.0
+PAGE_SHAPES: tuple[tuple[str, float | None], ...] = (
+    ("Auto", None),
+    ("A4", math.sqrt(2)),
+    ("US Letter", 11 / 8.5),
+    ("Square", 1.0),
+    ("Custom", CUSTOM_SHAPE),
+)
 
 
 def note(text: str) -> QLabel:
@@ -97,6 +108,22 @@ class Controls(QWidget):
         clear = QPushButton("Clear perspective")
         clear.clicked.connect(self.clear_corners_requested)
         form.addRow(clear)
+        self.shape = QComboBox()
+        self.shape.setAccessibleName("Page shape")
+        for label, ratio in PAGE_SHAPES:
+            self.shape.addItem(label, ratio)
+        form.addRow("Page shape", self.shape)
+        self.shape.currentIndexChanged.connect(self.changed)
+        self.shape_ratio = QDoubleSpinBox()
+        self.shape_ratio.setRange(1, MAX_PAGE_RATIO)
+        self.shape_ratio.setDecimals(3)
+        self.shape_ratio.setSingleStep(0.05)
+        self.shape_ratio.setValue(1.5)
+        self.shape_ratio.setAccessibleName("Long side divided by short side")
+        form.addRow("Long ÷ short", self.shape_ratio)
+        self.shape_ratio.valueChanged.connect(self.changed)
+        self.shape_label = note("")
+        form.addRow(self.shape_label)
         form.addRow(note("Corners use the original image. Rotation follows perspective."))
         layout.addWidget(group)
 
@@ -157,11 +184,17 @@ class Controls(QWidget):
         layout.addWidget(group)
         layout.addStretch()
 
+    def page_ratio(self) -> float | None:
+        ratio = self.shape.currentData()
+        return self.shape_ratio.value() if ratio == CUSTOM_SHAPE else ratio
+
     def sync(self, recipe: EditRecipe) -> None:
         blockers = [
             QSignalBlocker(widget)
             for widget in (
                 self.angle,
+                self.shape,
+                self.shape_ratio,
                 self.denoise,
                 self.sharpen,
                 self.pixel_art,
@@ -170,6 +203,16 @@ class Controls(QWidget):
             )
         ]
         self.angle.setValue(recipe.rotation_degrees)
+        if recipe.page_ratio != self.page_ratio():
+            ratios = [ratio for _, ratio in PAGE_SHAPES]
+            if recipe.page_ratio in ratios:
+                self.shape.setCurrentIndex(ratios.index(recipe.page_ratio))
+            else:
+                self.shape.setCurrentIndex(ratios.index(CUSTOM_SHAPE))
+                self.shape_ratio.setValue(recipe.page_ratio or 1)
+        custom = self.shape.currentData() == CUSTOM_SHAPE
+        self.shape.setEnabled(recipe.corners is not None)
+        self.shape_ratio.setEnabled(recipe.corners is not None and custom)
         self.denoise.setValue(round(recipe.denoise_strength * 100))
         self.sharpen.setValue(round(recipe.sharpen_strength * 100))
         self.pixel_art.setChecked(recipe.pixel_art)
